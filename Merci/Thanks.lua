@@ -18,6 +18,7 @@ local lastPick            -- the template table used last (random never repeats 
 local cycleAt = 0         -- position for "cycle" mode
 local quietUntil = 0      -- no thanks for buffs present at login / zone change
 local prompt              -- the prompt window, built on first use
+local stopTimer           -- v0.6.0: Timeout ticker off (defined with the Timeout code)
 
 -- ---------------------------------------------------------------------
 -- Who is the giver?
@@ -67,6 +68,14 @@ local function giverFrom(unit)
   g.class = plainStr(cls)
   g.level = plainNum(try(UnitLevel, unit))
   g.sex = SEX[plainNum(try(UnitSex, unit)) or 1]      -- nil when unknown
+  -- v0.6.0, for the class / race / faction line tags. UnitRace's 2nd value is the English
+  -- race name ("NightElf", "Scourge"); it can be secret, then race stays nil.
+  local _, raceEn = try(UnitRace, unit)
+  g.race = ns.RaceWord(plainStr(raceEn))
+  -- Buffs only come from your own faction, so your own faction stands in when the giver's
+  -- can't be read.
+  local fac = plainStr((try(UnitFactionGroup, unit))) or plainStr((try(UnitFactionGroup, "player")))
+  g.faction = fac and fac:lower() or nil
   g.key = g.guid or g.full
   return g
 end
@@ -79,11 +88,16 @@ end
 -- as { t = template, set = set name }. A template tagged Female or Male is only used when
 -- the giver's sex is known and matches. Empty lines are skipped. The random pick is uniform
 -- over this pool, so a set with more lines is drawn more often. An empty pool = no thanks.
+-- v0.6.0: a line tagged by class / race / faction joins only when the giver fits all its
+-- tags (ns.TagsMatch). Untagged lines are always in. So when no tagged line fits (or the
+-- game doesn't say the giver's race), the set falls back to its untagged lines. A set with
+-- only tagged lines that don't fit adds nothing, and if the whole pool is empty no thanks
+-- is sent: never an empty message.
 function ns.Pool(giver)
   local out = {}
   for _, set in ipairs(ns.ChosenSets()) do
     for _, t in ipairs(ns.SetLines(set)) do
-      if t.text ~= "" and (t.sex == "any" or (giver and giver.sex == t.sex)) then
+      if t.text ~= "" and (t.sex == "any" or (giver and giver.sex == t.sex)) and ns.TagsMatch(t, giver) then
         out[#out + 1] = { t = t, set = set.name, setId = set.id }
       end
     end
@@ -122,6 +136,11 @@ function ns.Expand(text, giver, buff)
     level = giver.level and tostring(giver.level) or "",
   }
   values.spell = values.buff
+  -- v0.6.0 gender switch: {bulls/cows} -> the first word for a male giver, the second for a
+  -- female one; the first when the game doesn't say.
+  text = text:gsub("{([^{}/]+)/([^{}/]+)}", function(m, f)
+    return safe(giver.sex == "female" and f or m)
+  end)
   return (text:gsub("{(%a+)}", function(word)
     local v = values[word:lower()]
     if v == nil then return "{" .. word .. "}" end      -- not a token: leave it as typed
@@ -173,6 +192,8 @@ function ns.EstimateLength(text, join)
   }
   local worst, joined = 0, {}
   for _, line in ipairs(ns.SplitLines(text)) do
+    -- a gender switch counts as its longer word
+    line = line:gsub("{([^{}/]+)/([^{}/]+)}", function(m, f) return ns.ulen(f) > ns.ulen(m) and f or m end)
     local filled = line:gsub("{(%a+)}", function(w) return fake[w:lower()] end)
     local n = ns.ulen(filled) + select(2, filled:gsub("|", ""))   -- each "|" is sent as "||"
     worst = math.max(worst, n)
@@ -234,8 +255,11 @@ function ns.SendLine(channel, giver, line)
 end
 
 -- SendAll(channel, giver, lines): whisper, guild and party may send every line without a
--- click; the lines go out 1.5 s apart.
+-- click; the lines go out 1.5 s apart. Empty lines are never sent (v0.6.0 safety net).
 function ns.SendAll(channel, giver, lines)
+  local keep = {}
+  for _, line in ipairs(lines or {}) do if type(line) == "string" and line:find("%S") then keep[#keep + 1] = line end end
+  lines = keep
   for i, line in ipairs(lines) do
     if i == 1 then ns.SendLine(channel, giver, line)
     else C_Timer.After((i - 1) * ns.LINE_DELAY, function() ns.SendLine(channel, giver, line) end) end
@@ -432,6 +456,7 @@ local function thank(g, buffs)
       lastPick = pool[i].t
       ns.SendAll(channel, g, ns.Lines(pool[i].t, g, joinBuffs(buffs)))
       ns.Log("Thanked", g.full, "automatically (" .. ns.CHANNEL_LABEL[channel] .. ", " .. pool[i].set .. ").")
+      if ns.FadeWake then ns.FadeWake("panel") end    -- v0.6.0: the list shows for a moment
       return
     end
   end
@@ -682,6 +707,7 @@ local function hideInner()
   if prompt and prompt.EnableKeyboard then prompt:EnableKeyboard(false) end
 end
 ns.PromptShown = function() return P.inner ~= nil and P.inner:IsShown() end
+ns.PromptFrame = function() return prompt end   -- v0.6.0: for the fade (Fade.lua)
 
 function ns.RefreshPrompt()
   if not prompt or InCombatLockdown() then return end
@@ -692,7 +718,9 @@ function ns.RefreshPrompt()
   P.title:SetTextColor(ns.ClassColor(g.class))
   local more = #queue > 1 and ("   (+" .. (#queue - 1) .. " more)") or ""
   P.sub:SetText(buffText(it) .. (g.level and ("  ·  level " .. g.level) or "") .. more)
-  if not P.lines or P.item ~= it then P.item = it; choose(it)
+  if not P.lines or P.item ~= it then
+    P.item = it; choose(it)
+
   elseif it.dirty and P.lineAt == 1 and P.index and P.list[P.index] then
     P.lines = ns.Lines(P.list[P.index].t, g, buffText(it))   -- same template, more buffs
   end
@@ -726,12 +754,94 @@ function ns.RefreshPrompt()
     P.buffBack:SetAlpha(0.35)
   end
   showInner()
+  -- v0.6.0: the shown thanks starts its own Timeout countdown (once, the first time it shows)
+  if ns.TimeoutStart then ns.TimeoutStart(it) end
 end
 
 function ns.ShowPrompt()
   build()
+  -- v0.6.0: out of combat the outer window is always up (it is invisible by itself; the
+  -- inside holds the box). The combat driver hides it in a fight; if a fight is missed, or
+  -- something else hid it, a new thanks brings it back.
+  if not InCombatLockdown() and prompt.IsShown and not prompt:IsShown() then prompt:Show() end
+  if ns.ApplyPromptOpacity then ns.ApplyPromptOpacity() end   -- v0.6.0: the prompt's Opacity
   ns.RefreshPrompt()
 end
+
+-- ---------------------------------------------------------------------
+-- Timeout (v0.6.0, the "1.1" thanks prompt timeout)
+-- The Thanks page has a "Timeout (seconds)" slider, 0 to 15, default 10. 0 = never.
+-- Each thanks waiting in the approval box has its own countdown, which starts the first
+-- time that thanks is shown in the box (the queue may hold several; only the first is shown).
+-- When it runs out without a click, that thanks leaves the queue unsent, and the next one,
+-- if any, gets its own full countdown. When the last one goes, the box hides.
+-- It applies to every thanks in the box: Approved mode, and Say/emote thanks, which always
+-- need a click. A click (arrows, channel, Send) does not restart it.
+-- Pauses: while the box is hidden in combat, and while the mouse is over the box. It resumes
+-- where it stopped.
+-- Timed out = dismissed: the person counts as thanked, so their cooldown starts and the same
+-- buff can't bring the box back.
+-- ---------------------------------------------------------------------
+local TIMER_STEP = 0.25
+local timer
+
+-- PromptVisible(): the box is on screen (its outer window shown, its inside shown, not combat).
+local function promptVisible()
+  if not prompt or InCombatLockdown() then return false end
+  if P.inner == nil then return false end
+  if P.inner.IsVisible then return isTrue(try(P.inner.IsVisible, P.inner)) end   -- false when the outer window is hidden too
+  return P.inner:IsShown() and (not prompt.IsShown or prompt:IsShown())
+end
+
+-- PromptHovered(): the mouse is over the box.
+local function promptHovered()
+  if not P.inner then return false end
+  if P.inner.IsMouseOver then return isTrue(try(P.inner.IsMouseOver, P.inner)) end
+  if MouseIsOver then return isTrue(try(MouseIsOver, P.inner)) end
+  return false
+end
+ns.PromptHovered = promptHovered
+
+function ns.PromptTimeout()
+  local v = tonumber(ns.Get("promptTimeout")) or 10
+  return math.max(0, math.min(15, v))
+end
+
+function ns.TimeoutStart(it)
+  if it.left == nil then it.left = ns.PromptTimeout() end
+  if not timer and ns.PromptTimeout() > 0 then
+    timer = C_Timer.NewTicker(TIMER_STEP, function() ns.TimeoutTick(TIMER_STEP) end)
+  end
+end
+
+function stopTimer()
+  if timer then timer:Cancel(); timer = nil end
+end
+
+-- TimeoutTick(dt): one step of the shown thanks' countdown.
+function ns.TimeoutTick(dt)
+  local it = current()
+  local limit = ns.PromptTimeout()
+  if not it or limit <= 0 then stopTimer(); return end
+  if it.left == nil then it.left = limit end
+  if not promptVisible() or promptHovered() then return end     -- paused
+  it.left = it.left - dt
+  if it.left <= 0 then
+    ns.Log("Thanks for", it.giver.full, "timed out after", limit, "s: not sent.")
+    ns.SkipPrompt()                                           -- like Skip: dismissed; the next one starts its own full countdown
+  end
+end
+-- TimeoutChanged(): the slider moved. The shown thanks starts over with the new value (and
+-- so does every thanks not shown yet); 0 stops the countdown.
+function ns.TimeoutChanged()
+  local limit = ns.PromptTimeout()
+  for _, q in ipairs(queue) do q.left = limit end
+  local it = current()
+  if it and limit > 0 then ns.TimeoutStart(it) else stopTimer() end
+end
+
+-- For the tests: how long the shown thanks has left (nil = not started).
+ns.TimeoutLeft = function() local it = current(); return it and it.left end
 
 -- finishItem(it): this giver's thanks is over (sent, or dismissed with X / Skip / Escape).
 -- It leaves the queue, is marked handled, and its cooldown starts now, so the same buff
@@ -801,4 +911,5 @@ ns.On("PLAYER_REGEN_ENABLED", function()
 end)
 
 -- For the template editor's preview: a sample giver.
-ns.SAMPLE_GIVER = { name = "Aelia", full = "Aelia Brightwater", class = "PRIEST", level = 42, sex = "female" }
+ns.SAMPLE_GIVER = { name = "Aelia", full = "Aelia Brightwater", class = "PRIEST", level = 42, sex = "female",
+  race = "human", faction = "alliance" }

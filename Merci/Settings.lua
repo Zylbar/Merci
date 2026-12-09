@@ -110,7 +110,10 @@ local function copyTemplate(t)
   if type(t) == "string" then return { text = ns.CleanTemplate(t), sex = "any", join = false } end
   if type(t) ~= "table" then return nil end
   local sex = (t.sex == "female" or t.sex == "male") and t.sex or "any"
-  return { text = ns.CleanTemplate(t.text), sex = sex, join = t.join == true }
+  local c = { text = ns.CleanTemplate(t.text), sex = sex, join = t.join == true }
+  -- v0.6.0: the class / race / faction tags (nil = everyone) are kept, cleaned.
+  for _, kind in ipairs(ns.TAG_KINDS) do c[kind] = ns.NormTag(t[kind], kind) end
+  return c
 end
 ns.CopyTemplate = copyTemplate
 
@@ -533,10 +536,46 @@ function ns.MigrateV03()
   end
 end
 
+-- ---------------------------------------------------------------------
+-- v0.6.0: new shipped lines reach players who already have their own copy of a built-in set.
+-- An editable built-in set is copied into MerciDB.sets the first time it is read, so lines
+-- added to Sets.lua later would only show after "Restore defaults". Once, at login, each line
+-- listed in ns.NEW_LINES_V06 that the shipped set has is added to the saved copy, unless the
+-- copy already has that text or is full. The player's own edits are kept.
+-- ---------------------------------------------------------------------
+ns.NEW_LINES_V06 = {
+  silly = {
+    "Frickin' droods. Think you own Darnassus.  Well gl anyway and thanks for the buff buddy.",
+    "Frickin' {bulls/cows} buncha smelly tree huggers. Thanks for the buff anyway.",
+  },
+}
+function ns.MigrateV06()
+  local d = ns.db()
+  if d.migrated06 then return end
+  d.migrated06 = true
+  for id, texts in pairs(ns.NEW_LINES_V06) do
+    local saved = d.sets[id]
+    local set = ns.GetSet(id)
+    if type(saved) == "table" and set and set.builtin and not set.locked then
+      for _, text in ipairs(texts) do
+        local ship
+        for _, t in ipairs(set.ship.templates) do if t.text == text then ship = t end end
+        local have = false
+        for _, t in ipairs(saved) do if type(t) == "table" and t.text == text then have = true end end
+        if ship and not have and #saved < ns.MAX_TEMPLATES then
+          saved[#saved + 1] = copyTemplate(ship)
+          ns.Log("Added a new line to \"" .. set.name .. "\".")
+        end
+      end
+    end
+  end
+end
+
 -- Saved data moves to the new layout once, at login (before anything draws from it).
 ns.On("PLAYER_LOGIN", function()
   ns.MigrateV01()
   ns.MigrateV03()
+  ns.MigrateV06()
 end)
 
 -- v0.4.7: load the built-in mood sets now that the character helpers above exist.

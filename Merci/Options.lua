@@ -121,6 +121,7 @@ ns.OPTIONS = { pages = {
           desc = "Warn in the Merci window when your mana is below this. 0 turns it off." },
       } },
       { label = "Skip these classes when buffing", items = classToggles("skipClass", "Never offer your buff to") },
+      { label = "Opacity & fade", items = ns.FadeItems("panel") },
     } },
   { id = "thanks", label = "Thanks", desc = "Thank the people who buff you, with random messages of your own.",
     groups = {
@@ -130,6 +131,8 @@ ns.OPTIONS = { pages = {
           values = { approved = "Approved (I click Send)", automatic = "Automatic" }, order = { "approved", "automatic" },
           desc = "Automatic (the default) sends whisper, guild and party thanks at once, with no popup. Approved shows the approval box, with arrows to look at other lines. Say and emote always wait for your click. Merci waits 2 seconds after a person's first buff, so several buffs from that person get one thanks.",
           disabled = notThanking },
+        { type = "slider", key = "promptTimeout", label = "Timeout (seconds)", min = 0, max = 15, step = 1,
+          desc = "How long a thanks waits in the approval box for your click before it goes away unsent, 1 to 15 seconds. 0 = never time out. The countdown starts when that thanks is shown, and pauses in combat and while your mouse is over the box. When the last waiting thanks goes, the box closes.", disabled = notThanking },
         { type = "dropdown", key = "channel", label = "Thanks channel", values = channelValues, order = ns.CHANNELS,
           desc = "Where thanks go. The prompt can switch it for one thanks.", disabled = notThanking },
         { type = "dropdown", key = "msgMode", label = "Message choice",
@@ -151,6 +154,7 @@ ns.OPTIONS = { pages = {
         editorRow("Do-not-thank names", ns.BuildNamesEditor),
       } },
       { label = "Never thank these classes", items = classToggles("dntClass", "Never send thanks to") },
+      { label = "Opacity (thanks prompt)", items = ns.FadeItems("thanks") },
     } },
 } }
 
@@ -159,6 +163,9 @@ function ns.OnSettingChanged(path)
   if path == "chaos" then C_Timer.After(0, ns.RelayoutOptions) end   -- the set rows dim / undim
   if ns.RefreshPanel then C_Timer.After(0, ns.RefreshPanel) end
   if ns.RefreshPrompt then C_Timer.After(0, ns.RefreshPrompt) end
+  if ns.ApplyOpacity and type(path) == "string" and path:match("^fade") then ns.ApplyOpacity() end
+  -- v0.6.0: the Timeout slider changed: the thanks on show gets a fresh countdown.
+  if path == "promptTimeout" and ns.TimeoutChanged then ns.TimeoutChanged() end
 end
 
 -- ---------------------------------------------------------------------
@@ -228,12 +235,18 @@ local function drawRow(parent, item)
     val:SetPoint("LEFT", minus, "RIGHT", 4, 0); val:SetWidth(40)
     local plus = ns.Button(r, "+", 20); plus:SetWidth(24); plus:SetPoint("LEFT", val, "RIGHT", 4, 0)
     local function step(d)
-      local v = (tonumber(readKey(item.key)) or item.min) + d * (item.step or 1)
+      local st = item.step or 1
+      local v = (tonumber(readKey(item.key)) or item.min) + d * st
+      v = math.floor(v / st + 0.5) * st                -- land on the step (0.05 steps drift otherwise)
       ns.Set(item.key, math.max(item.min, math.min(item.max, v))); r.Refresh()
     end
     minus:SetScript("OnClick", function() step(-1) end)
     plus:SetScript("OnClick", function() step(1) end)
-    r.Refresh = function() val:SetText(tostring(readKey(item.key))) end
+    r.Refresh = function()
+      local v = readKey(item.key)
+      if item.unit == "%" and tonumber(v) then val:SetText(math.floor(tonumber(v) * 100 + 0.5) .. "%")
+      else val:SetText(tostring(v)) end
+    end
   elseif t == "dropdown" then
     -- A button that steps through the choices (simple and works on every client).
     local b = ns.Button(r, "", 22); b:SetWidth(220); b:SetPoint("LEFT", 270, 0)
@@ -290,7 +303,10 @@ local function buildFallback()
     fbRows[#fbRows + 1] = h
     for _, g in ipairs(page.groups) do
       fbRows[#fbRows + 1] = drawRow(content, { type = "text", label = g.label })
-      for _, item in ipairs(g.items) do fbRows[#fbRows + 1] = drawRow(content, item) end
+      -- v0.6.0: rows that need Daylight UI's fade engine are left out here (Opacity stays).
+      for _, item in ipairs(g.items) do
+        if not item.fadeOnly then fbRows[#fbRows + 1] = drawRow(content, item) end
+      end
     end
   end
   canvas:SetScript("OnShow", ns.FallbackRelayout)

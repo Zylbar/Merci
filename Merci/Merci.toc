@@ -2,7 +2,7 @@
 ## Title: Merci (DaylightUI Plugin)
 ## Notes: Buff the strangers you pass with one click, and thank the people who buff you, with random RP-flavored messages.
 ## Author: Zylbar Zoroaster
-## Version: 0.5.0
+## Version: 0.6.0
 ## Dependencies: DaylightUI
 ## Category: DaylightUI Plugins
 ## Group: Merci
@@ -17,6 +17,7 @@ Log.lua
 Scan.lua
 Panel.lua
 Thanks.lua
+Fade.lua
 Editors.lua
 Options.lua
 Commands.lua

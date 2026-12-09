@@ -9,7 +9,7 @@
 local _, ns = ...
 if ns.off then return end
 
-local BLOCK_H = 104        -- one template block: text box (4 lines) + controls + counter
+local BLOCK_H = 132        -- one template block: text box (4 lines) + controls + counter + "Only for:" (v0.6.0)
 local HEAD_H, FOOT_H = 34, 64
 local SEX_LABEL = { any = "Any", female = "Female", male = "Male" }
 local SEX_NEXT = { any = "female", female = "male", male = "any" }
@@ -298,7 +298,45 @@ function ns.BuildSetsEditor(parent)
     k.count = ns.Text(k, "small", "RIGHT")
     k.count:SetPoint("LEFT", k.del, "RIGHT", 8, 0)
     k.count:SetPoint("RIGHT", k, "RIGHT", -6, 0)
+    -- v0.6.0: "Only for:" class / race / faction words, e.g. "druid, alliance". Empty = everyone.
+    k.onlyLabel = ns.Text(k, "small", "LEFT")
+    k.onlyLabel:SetPoint("TOPLEFT", k.sex, "BOTTOMLEFT", 0, -9)
+    k.onlyLabel:SetText("Only for:")
+    k.only = ns.Input(k, { height = 20 })
+    k.only:SetHeight(20); k.only:SetWidth(220)
+    k.only:SetPoint("LEFT", k.onlyLabel, "RIGHT", 6, 0)
+    k.only:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    k.only:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    k.onlyHint = ns.Text(k, "small", "LEFT")
+    k.onlyHint:SetPoint("LEFT", k.only, "RIGHT", 8, 0)
+    k.onlyHint:SetPoint("RIGHT", k, "RIGHT", -6, 0)
+    k.only:HookScript("OnTextChanged", function(self, user)
+      if not user or k.busy then return end
+      local set = mySet(); if not set or set.locked then return end
+      local t = myLine(); if not t then return end
+      local unknown = ns.SetTagsFromText(t, self:GetText() or "")
+      ed.Hint(k, unknown)
+    end)
+    k.only:HookScript("OnEditFocusLost", function(self)
+      local set = mySet(); if not set or set.locked then return end
+      local t = myLine(); if not t then return end
+      k.busy = true; self:SetText(ns.TagText(t)); k.busy = false   -- shown cleaned: "druid, alliance"
+      ed.Hint(k)
+    end)
     return k
+  end
+
+  -- Hint(k, unknown): next to "Only for:": who the line is for, or the words Merci doesn't know.
+  function ed.Hint(k, unknown)
+    local t = linesOf(k.setId)[k.index]
+    if not t then return end
+    if unknown and #unknown > 0 then
+      k.onlyHint:SetText("not a class, race or faction Merci knows: " .. table.concat(unknown, ", ") .. " (kept as a race)")
+      local c = ns.Color("WARN"); k.onlyHint:SetTextColor(c[1], c[2], c[3])
+    else
+      k.onlyHint:SetText(ns.IsTagged(t) and "only buffers who fit all of these" or "everyone (e.g. druid, alliance)")
+      local c = ns.Color("LABEL"); k.onlyHint:SetTextColor(c[1], c[2], c[3])
+    end
   end
 
   -- Count(k): "2 lines · 87/200 · filled ~131/255". Warning color past a limit.
@@ -376,7 +414,7 @@ function ns.BuildSetsEditor(parent)
           if set.locked then
             r.info:SetText(#lines .. " lines. This set is locked (read-only): you can switch it on or off, but not change it. Tokens: {name} {fullname} {buff} {class} {level}")
           else
-            r.info:SetText(#lines .. "/" .. ns.MAX_TEMPLATES .. " lines · up to 4 text lines of 200 characters · tokens: {name} {fullname} {buff} {class} {level}")
+            r.info:SetText(#lines .. "/" .. ns.MAX_TEMPLATES .. " lines · up to 4 text lines of 200 characters · tokens: {name} {fullname} {buff} {class} {level} · {male/female} words, e.g. {bulls/cows}")
           end
           r.info:SetHeight(30)
           r.info:Show()
@@ -395,12 +433,17 @@ function ns.BuildSetsEditor(parent)
             k.edit:SetShown(not locked)
             k.ro:SetShown(locked)
             k.sex:SetShown(not locked); k.join:SetShown(not locked); k.del:SetShown(not locked)
+            k.only:SetShown(not locked); k.onlyLabel:SetShown(not locked); k.onlyHint:SetShown(not locked)
             k.meta:SetShown(locked)
             if locked then
               k.ro:SetText(t.text or "")
-              k.meta:SetText("For: " .. (SEX_LABEL[t.sex] or "Any") .. "  ·  Lines: " .. (t.join and "joined" or "separate"))
+              local only = ns.TagText(t)
+              k.meta:SetText("For: " .. (SEX_LABEL[t.sex] or "Any") .. "  ·  Lines: " .. (t.join and "joined" or "separate")
+                .. (only ~= "" and ("  ·  Only for: " .. only) or ""))
             else
               if not k.edit:HasFocus() then k.busy = true; k.edit:SetText(t.text or ""); k.busy = false end
+              if not k.only:HasFocus() then k.busy = true; k.only:SetText(ns.TagText(t)); k.busy = false end
+              ed.Hint(k)
               ns.SetButtonText(k.sex, "For: " .. (SEX_LABEL[t.sex] or "Any"))
               ns.SetButtonText(k.join, t.join and "Lines: joined" or "Lines: separate")
             end

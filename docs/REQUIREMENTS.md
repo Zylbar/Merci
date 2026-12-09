@@ -1,6 +1,4 @@
-# Merci: Requirements Summary (Release 0.5.0, Dec 8, 2026)
-
-Release 0.5.0 is the matched baseline set (addon 0.5.0). This document is the requirements draft 0.13, unchanged.
+# Merci: Requirements Summary (Draft 0.15, Dec 9, 2026; addon 0.6.0, the "1.1" features)
 
 A DaylightUI plugin for World of Warcraft: Forever (client 1.60.1) that helps you buff strangers you pass and thank people who buff you.
 
@@ -275,3 +273,38 @@ The comparison is correct and nothing in the code lowers maxBelow: its default i
 88. [decided] **Chaos (all sets) never includes Feeling Vulgar**, unless Vulgar was itself ticked and confirmed.
 89. [decided] Fresh installs, migrations, Restore defaults, and a Sets.lua or MERCI_SETS file that says `on = true` never turn Vulgar on.
 - Description page: light clarity edit of the say/emote note (Automatic sends whisper, party and guild thanks by itself; Approved lets you approve every message first; the say/emote click is a game rule). No behaviour change.
+
+## v0.14 additions (addon v0.6.0, the "1.1" features, Dec 9, 2026)
+The feature freeze is lifted for these two features only. Release number 0.6.0 (still a beta).
+
+**A. Daylight UI fading**
+90. [decided] The buff list and the thanks prompt fade like Daylight UI's own frames. With Daylight UI they join its fade engine through the public `me.RegisterFade` as two areas, `panel` and `thanks`, with separate settings `fadePanel` and `fadeThanks`.
+91. [decided] Each has an **"Opacity & fade"** group with Daylight UI's own fields and wording: Opacity, Visible (Always, Fade out of combat, Fade in combat, Fade until mouseover, Only when something changes), Faded opacity, Show on mouseover, Show with a target / Only enemies, Delay. The list's group is on the Buffing page; the prompt's group ("Opacity & fade (thanks prompt)") is on the Thanks page.
+92. [decided] **Default is Always** (mode "never", opacity 100%, DUI's other defaults: faded opacity 0, mouseover on, target off, delay 4.5 s), so nothing changes after the update until the player picks a fade.
+93. [decided] **"Something changes"** is reported through the `wake` function handed to `RegisterFade` (not the internal `DUI.Fade.Wake`). It is true for 1 s after: a new person appears in the list (panel); a thanks is sent automatically (panel); a new thanks starts waiting for approval, including the next one in the queue and one still waiting after a fight (prompt). Daylight UI then fades it again after the area's Delay.
+94. [decided] Both windows keep their `[combat] hide` driver (secure buttons). So in a fight they are hidden whatever the fade says, and "Only when something changes" means mouseover plus changes, out of combat. "Fade in combat" works like Always for Merci; it is offered so Daylight UI's "set all" and fade groups can't leave Merci with an unknown choice.
+95. [decided] `me.HushWithCampfire(true)`: Merci goes away by the campfire with the rest of the UI. Fade groups, flight-path fading and "Fade only in the open world" come with the engine.
+96. [decided] If `me.RegisterFade` is missing (older Daylight UI) or Merci's options could not be added to Daylight UI: no fading, Merci stays fully shown; only Opacity is offered and applied by Merci.
+97. [decided] **Without Daylight UI:** one Opacity slider for the list and one for the prompt on Merci's Blizzard Settings page (shown as a percent, 5% steps). Merci sets the alpha itself.
+98. [decided] Saved variables: only new keys with defaults (`fadePanel.*`, `fadeThanks.*` in the Daylight UI profile, or in MerciDB.settings without it). No migration.
+
+**B. Line tags for class, race and faction**
+99. [decided] A thank-you line may be tagged for one or several **classes**, **races** and **factions**, beside the existing sex tag. Untagged = everyone. Within one kind any listed word fits (druid OR paladin); across kinds all must fit (druid AND alliance), together with the sex tag. Tags are about the buffer (the person thanked).
+100. [decided] **Sets.lua syntax** follows the `sex = "female"` convention: `class = "druid"`, `class = "warrior, paladin"`, `race = "tauren"`, `faction = "horde"` (commas or spaces; any case; plurals and "night elf" accepted). Example: `{ text = "Frickin' droods...", class = "druid", faction = "alliance" }`.
+101. [decided] **In-game editor:** each editable line gets an **"Only for:"** box under the For / Lines / Delete controls. Type class, race and faction words in any mix ("druid, alliance"); each word goes to its kind by itself. Empty = everyone. A hint says who the line is for, or points out a word Merci doesn't know. The locked set shows its tags read-only.
+102. [decided] Races are matched on the game's English race name (`UnitRace`, 2nd value), lower case without spaces ("NightElf" → nightelf, "Scourge" → undead). Known words: human, dwarf, night elf, gnome, orc, undead (forsaken), tauren, troll, skyborne. Because Forever adds races of its own, an unknown word is kept as a race tag and only pointed out (editor hint; login report for Sets.lua). A class or faction tag with no known word is ignored and reported.
+103. [decided] **Fallback:** untagged lines are always in the pool; a tagged line joins only when the buffer fits all its tags. When the game doesn't give the buffer's race or faction (unknown or secret), lines tagged with that kind are left out, so the set falls back to its untagged lines. Faction falls back to your own (buffs only come from your own faction). An empty pool sends nothing (silent log line); empty lines are never sent.
+104. [decided] **Tags don't count toward the 200-character limit**: they live in their own fields, never in the text.
+105. [decided] **Gender switch in the text:** `{bulls/cows}` becomes the first word for a male buffer and the second for a female one (the first when the game doesn't say). The editor's length estimate counts the longer word. (New in 0.6.0; before, such text was sent as typed.)
+106. [decided] Two sample lines in **Feeling Silly**: "Frickin' droods. Think you own Darnassus.  Well gl anyway and thanks for the buff buddy." (druid, alliance) and "Frickin' {bulls/cows} buncha smelly tree huggers. Thanks for the buff anyway." (tauren, horde). Players who already have their own copy of Feeling Silly get the two lines added once at login (their edits are kept; nothing is added to a full set).
+107. [decided] Zylbar's Blessings stays read-only and unchanged. The Feeling Vulgar opt-in rules (items 87–89) are unchanged.
+
+## v0.15 additions (addon v0.6.0, Dec 9, 2026): Timeout for the thanks prompt
+108. [decided] **Timeout slider** on the Thanks page, in the "Thanks" group right under "Thanks mode". Label **"Timeout (seconds)"**, 0 to 15, step 1, default **10**. **0 = never time out** (the behaviour before). The same row is on Merci's Blizzard Settings page without Daylight UI. Saved as a new key `promptTimeout` with a default; no migration.
+109. [decided] Each thanks waiting in the approval box has **its own countdown**, which starts the first time that thanks is shown in the box. A click (arrows, channel, Send on a multi-line Say/emote thanks) does not restart it.
+110. [decided] When the countdown runs out without a click, that thanks **leaves the queue unsent** (logged: "Thanks for X timed out after N s: not sent."). The next one in the queue, if any, is shown with **its own full countdown**. When the last one goes, **the box hides**.
+111. [decided] Timed out counts as **dismissed**, like Skip: the person counts as thanked, so their per-person cooldown starts and the same buff can't bring the box back.
+112. [decided] **Pauses:** the countdown pauses while the box is hidden in combat, and while the mouse is over the box. It resumes where it stopped.
+113. [decided] Applies to every thanks waiting in the box: Approved mode, and Say/emote thanks, which always need a click.
+114. Moving the slider while a thanks is shown restarts that countdown with the new value.
+115. [decided] **The prompt no longer joins Daylight UI's fade.** The box is only on screen while a thanks waits, and the Timeout decides when that ends, so a fade for the prompt would either fade a waiting thanks or have nothing to fade. The prompt keeps only its **Opacity** slider ("Opacity (thanks prompt)" group on the Thanks page), applied by Merci with or without Daylight UI. The buff list keeps its full "Opacity & fade" group. (Replaces the prompt part of item 91 and the prompt wake in item 93.)

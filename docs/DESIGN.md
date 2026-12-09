@@ -1,8 +1,6 @@
-# Merci: design, release 0.5.0 (Daylight UI plugin for WoW: Forever, Interface 16001)
+# Merci: design, v0.6.0 (Daylight UI plugin for WoW: Forever, Interface 16001)
 
-Release 0.5.0 is the matched baseline set. The design content is the addon 0.4.8 design, unchanged; only the addon version number changed to 0.5.0.
-
-Requirements: REQUIREMENTS-v0.5.md (copied to REQUIREMENTS.md). The v0.1 design is kept in DESIGN-v0.1.md. This file explains *how* the code is built.
+Requirements: REQUIREMENTS-v0.15.md (copied to REQUIREMENTS.md). The v0.1 design is kept in DESIGN-v0.1.md. This file explains *how* the code is built.
 The design written before the probe is kept in DESIGN-v0-preprobe.md (it had the token route, rank tables and the Thanks stub).
 
 Labels: **[proven]** seen in game with MerciProbe (Dec 8) · **[src]** read in Daylight UI's source/docs ·
@@ -170,3 +168,46 @@ Zylbar's rule: **secondary (Shift-click) buffs have no effect on a target's stat
 - Options text for Chaos now says it excludes Feeling Vulgar unless ticked and confirmed.
 - No change to say/emote behaviour.
 - Version 0.4.8.
+
+## v0.6.0 (Dec 9, 2026, requirements v0.14): the "1.1" features
+
+### Load order
+Core, Sets, Data, Settings, Log, Scan, Panel, Thanks, **Fade** (new), Editors, Options, Commands.
+Fade.lua sits after Panel and Thanks (it reaches their windows through `ns.PanelFrame()` and `ns.PromptFrame()`) and before Options (Options builds its rows with `ns.FadeItems`).
+
+### A. Fading (Fade.lua)
+- `ns.FADE_PATH = { panel = "fadePanel", thanks = "fadeThanks" }`. Defaults in `ns.DEFAULTS` are Daylight UI's own (`Fade.DEFAULT`): `{ opacity = 1, mode = "never", alpha = 0, mouseover = true, target = false, targetEnemy = false, delay = 4.5 }`.
+- `ns.JoinFade()` runs at PLAYER_LOGIN, after Panel.lua built the list. It needs `ns.me.RegisterFade` **and** `ns.moduleReady` (the settings must live in Daylight UI's profile for the engine to read them at `scope = "Merci"`, `path`). It registers:
+  `me.RegisterFade({ key = "panel", scope = ns.NAME, path = "fadePanel", frames = fn, wake = fn })` and the same for `"thanks"`. Then `me.HushWithCampfire(true)`.
+  `frames` returns a reused one-item table holding the window, or an empty one before the prompt exists (it is built the first time a thanks waits, and joins then).
+- **Wake:** `ns.FadeWake(area)` sets `wakeUntil[area] = now + 1` (`ns.WAKE_SECONDS`); the `wake` function returns `now < wakeUntil[area]`. Daylight UI's engine asks it every 0.1 s, keeps the area shown while it is true, and fades it the area's Delay later.
+  - Panel.lua `noticeNewPeople()`, after `ns.UpdateModel` in `RefreshPanel`: a slot key not present on the previous refresh wakes the panel.
+  - Thanks.lua: an automatic send wakes the panel; `RefreshPrompt` showing a new item (`P.item ~= it`) wakes the prompt; PLAYER_REGEN_ENABLED with a queue wakes the prompt.
+- **Combat:** unchanged `[combat] hide` drivers. Daylight UI only sets alpha, so a hidden window stays hidden; in a fight nothing of Merci shows.
+- **No engine** (no DUI, no `RegisterFade`, or options on the fallback page): `ns.fadeJoined = false`; `ns.ApplyOpacity()` sets each window's alpha to its Opacity. It runs at login, when the prompt is built (`ns.ShowPrompt`) and on any `fade*` setting change (`ns.OnSettingChanged`). With the engine it does nothing (Daylight UI owns the alpha).
+- **Options:** `ns.FadeItems(area)` returns the rows. With the engine: Opacity, Visible, Faded opacity, Show on mouseover, Show with a target, Only enemies, Delay (Daylight UI's wording and ranges; the rows after Opacity carry `fadeOnly = true` and are dimmed while Visible is Always). Without it: Opacity only. The fallback page skips `fadeOnly` rows and shows `unit = "%"` sliders as a percent, landing on the step.
+
+### B. Line tags (Data.lua, Settings.lua, Thanks.lua, Editors.lua)
+- A template is `{ text, sex, join, class, race, faction }`; the three tags are nil (everyone) or lower-case words separated by spaces ("druid paladin"), sorted.
+- `ns.ParseTags(value)` splits a string (or a list) on non-letters after joining "night elf" / "blood elf", and sends each word to its kind: `ns.CLASS_WORDS` (the 9 classes, plurals), `ns.FACTION_WORDS` (alliance, horde), `ns.RACE_WORDS` (known races and aliases). Any other word of 3+ letters is kept as a race and returned as unknown.
+- `ns.NormTag(value, kind)` keeps only that kind's words (used by the Sets.lua loader and `copyTemplate`, so saved lines keep their tags through `repairList`). `ns.SetTagsFromText(t, text)` fills all three from the editor box; `ns.TagText(t)` shows them back ("druid, alliance").
+- The giver (Thanks.lua `giverFrom`) gains `race = ns.RaceWord(UnitRace 2nd value)` and `faction` from `UnitFactionGroup(unit)`, else your own faction. Secret or missing values become nil.
+- `ns.TagsMatch(t, giver)`: every tagged kind needs the giver's value in its list. `ns.Pool` adds `and ns.TagsMatch(t, giver)` to the sex test, so untagged lines are always in and tagged ones only when they fit.
+- `ns.Expand` first replaces `{a/b}` (no braces or slash inside) with a or b by the giver's sex (a when unknown), then the usual `{word}` tokens. `ns.EstimateLength` counts the longer word. `ns.SendAll` drops empty lines.
+- Editor: block height 104 → 132 for the "Only for:" row (label, box 220 px, hint). Typing updates the tags at once; leaving the box shows the cleaned words. Locked set: no box; the read-only meta line adds "Only for: …".
+- `ns.MigrateV06()` (once, `MerciDB.migrated06`): for each set in `ns.NEW_LINES_V06` (Feeling Silly), lines the shipped set has but the saved copy lacks are appended (up to 30).
+
+### Tests
+- `tools/mmock.lua`: `UnitRace`, `UnitFactionGroup` (`PLAYER_FACTION`, default Alliance); DUI view `RegisterFade` (records `FADE_DEFS[key]`) and `HushWithCampfire` (`HUSHED`), both left out with `NO_FADE`; "Fade" in the load list.
+- `tools/mrun2.py` has a fourth mode, `dui-nofade` (an older Daylight UI without `RegisterFade`).
+- `tools/mtest2.lua`: v0.6.0 sections for tags, Vulgar unaffected, the migration, the editor box and the fade. `tools/mtest-rogue.lua`: fade and tag checks on a rogue.
+
+## v0.6.0, later on Dec 9 (requirements v0.15): Timeout for the thanks prompt
+- Setting `promptTimeout` (default 10, 0–15, step 1), Thanks page > "Thanks" group, right under "Thanks mode"; label "Timeout (seconds)". Same row on the fallback page.
+- Each queue item has `left` (seconds left), set to the Timeout the first time it is shown (`ns.TimeoutStart(it)`, at the end of `RefreshPrompt`). A ticker every 0.25 s (`C_Timer.NewTicker`) calls `ns.TimeoutTick(0.25)`, which subtracts from the shown item (`queue[1]`) only.
+- Paused when `promptVisible()` is false (combat, or the inside not visible, which includes the outer window hidden by the `[combat] hide` driver) or `promptHovered()` (IsMouseOver on the inside frame, whose rectangle holds its buttons).
+- At 0: log line, then `ns.SkipPrompt()` (dismissed: handled, cooldown starts). RefreshPrompt then shows the next item, which gets its own full countdown, or hides the inside when the queue is empty. The ticker stops when the queue is empty or the Timeout is 0.
+- `ns.TimeoutChanged()` on a `promptTimeout` change: every queued item gets the new value.
+- `ShowPrompt` now shows the outer window again if it is hidden out of combat (a new thanks brings the box back).
+- Fade: the prompt is no longer registered with `me.RegisterFade`, and its group is "Opacity (thanks prompt)" with only Opacity. `ns.ApplyPromptOpacity()` sets the prompt's alpha always (Merci owns it); `ns.ApplyOpacity()` does the list only when Daylight UI's fade doesn't. The prompt wake calls are removed.
+- Tests: `tools/mmock.lua` gets `IsVisible` (false when the frame or a parent is hidden) and records each frame's parent. The timeout section in `mtest2.lua` steps the countdown by calling `ns.TimeoutTick(0.25)` (the mock's tickers only fire on the 2 s Tick).

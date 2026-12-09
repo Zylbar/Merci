@@ -15,6 +15,17 @@
 --    sex  = "female"  the line is only used for female characters
 --    sex  = "male"    the line is only used for male characters
 --    (leave sex out, or use "any", for everyone)
+--    class   = "druid"            only for druids
+--    class   = "warrior, paladin" for warriors OR paladins (commas or spaces)
+--    race    = "tauren"           human, dwarf, night elf, gnome, orc, undead,
+--                                 tauren, troll, skyborne ...
+--    faction = "horde"            "alliance" or "horde"
+--    (leave a tag out for everyone). Tags can be mixed; then ALL must fit:
+--        { text = "Frickin' droods...", class = "druid", faction = "alliance" },
+--    The tags are about the person who buffed you. Tags don't count toward
+--    the 200 characters.
+--  * A gender switch inside the text: {bulls/cows} becomes "bulls" for a
+--    male buffer and "cows" for a female one (male word first).
 --  * A line can have up to 4 text lines. Separate them with \n :
 --        "First text line.\nSecond text line.",
 --    join = true      sends those text lines together as one chat message
@@ -74,6 +85,8 @@ ns.SETS_DATA = {
       "I farted just when your buff hit me, and i thought, no, a fart curse?",
       "I'm hopelessly cross-eyed, but i think it was you who buffed me. tyvm.",
       "Like Renee said to Tom, \"You complete Me\".",
+      { text = "Frickin' droods. Think you own Darnassus.  Well gl anyway and thanks for the buff buddy.", class = "druid", faction = "alliance" },
+      { text = "Frickin' {bulls/cows} buncha smelly tree huggers. Thanks for the buff anyway.", race = "tauren", faction = "horde" },
     },
   },
   { id = "sad", name = "Feeling Sad or Defensive",

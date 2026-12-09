@@ -565,6 +565,22 @@ function ns.PaintedRows()
   return out
 end
 function ns.LastPanelError() return lastPanelError end
+ns.PanelFrame = function() return panel end   -- v0.6.0: for the fade (Fade.lua)
+
+-- v0.6.0: "something changed" for the fade = a person who wasn't in the list a moment ago.
+local listedKeys = {}
+local function noticeNewPeople()
+  local now, fresh = {}, false
+  for i = 1, 5 do
+    local s = ns.slots[i]
+    if s and s.key then
+      now[s.key] = true
+      if not listedKeys[s.key] then fresh = true end
+    end
+  end
+  listedKeys = now
+  if fresh and ns.FadeWake then ns.FadeWake("panel") end
+end
 function ns.RefreshPanel(force, manual)
   if not panel or InCombatLockdown() then return end
   local hold = (force ~= true) and hovering()
@@ -587,6 +603,7 @@ function ns.RefreshPanel(force, manual)
     if on then
       local st = {}
       ns.UpdateModel(hold, st)
+      noticeNewPeople()
       -- The summary: always on Rescan, and whenever nothing was listed while plates are visible.
       local rowsShown = 0
       for i = 1, 5 do if ns.slots[i] then rowsShown = rowsShown + 1 end end

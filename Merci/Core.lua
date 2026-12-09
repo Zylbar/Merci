@@ -9,7 +9,7 @@ local ADDON, ns = ...
 
 ns.ADDON = ADDON
 ns.NAME = "Merci"                -- our plugin and module name inside Daylight UI
-ns.VERSION = "0.5.0"
+ns.VERSION = "0.6.0"
 
 -- ---------------------------------------------------------------------
 -- Daylight UI. Merci is a DUI plugin, but if DUI's API is missing or a

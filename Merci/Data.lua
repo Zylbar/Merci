@@ -67,6 +67,122 @@ function ns.ClassName(token)
 end
 
 -- ---------------------------------------------------------------------
+-- v0.6.0 ("1.1"): line tags for class, race and faction.
+-- A line may carry class = "druid", race = "tauren", faction = "horde" (one word or several,
+-- separated by commas or spaces). Within one kind any word may match (druid OR paladin);
+-- across kinds all must match (druid AND alliance), together with the sex tag. A kind left
+-- out = everyone. Tags live in their own fields, never in the text, so they don't count
+-- toward the 200-character limit.
+-- Tags are kept in a template as plain lower-case words: class = "druid paladin".
+-- ---------------------------------------------------------------------
+ns.CLASS_WORDS, ns.RACE_WORDS, ns.FACTION_WORDS = {}, {}, { alliance = "alliance", horde = "horde" }
+for _, c in ipairs(ns.CLASSES) do
+  local w = c:lower()
+  ns.CLASS_WORDS[w] = w
+  ns.CLASS_WORDS[w .. "s"] = w                  -- "druids" works too
+end
+-- Races by the game's English race name (UnitRace's 2nd value), lower case, spaces removed.
+-- Forever adds races of its own (Skyborne), so a word Merci doesn't know is still kept as a
+-- race; the editor and the login report only point it out in case it is a typo.
+ns.RACES = { "human", "dwarf", "nightelf", "gnome", "orc", "undead", "tauren", "troll", "skyborne" }
+for _, r in ipairs(ns.RACES) do ns.RACE_WORDS[r] = r; ns.RACE_WORDS[r .. "s"] = r end
+for word, r in pairs({ dwarves = "dwarf", nightelves = "nightelf", nelf = "nightelf", nelves = "nightelf",
+    forsaken = "undead", scourge = "undead", taurens = "tauren", bloodelf = "bloodelf", draenei = "draenei",
+    goblin = "goblin", worgen = "worgen", pandaren = "pandaren" }) do
+  ns.RACE_WORDS[word] = r
+end
+ns.TAG_KINDS = { "class", "race", "faction" }
+
+-- ParseTags(value) -> { class = {..}, race = {..}, faction = {..} }, unknown words.
+-- value: a string ("druid, alliance") or a list of strings. Every word goes to its kind by
+-- itself (class, race and faction words never clash), so one box can hold them all.
+function ns.ParseTags(value)
+  local out, unknown = { class = {}, race = {}, faction = {} }, {}
+  local text = value
+  if type(value) == "table" then
+    local parts = {}
+    for _, v in ipairs(value) do if type(v) == "string" then parts[#parts + 1] = v end end
+    text = table.concat(parts, ",")
+  end
+  if type(text) ~= "string" then return out, unknown end
+  text = text:lower():gsub("night%s+elv", "nightelv"):gsub("night%s+elf", "nightelf"):gsub("blood%s+elf", "bloodelf")
+  for word in text:gmatch("%a+") do
+    if ns.CLASS_WORDS[word] then out.class[ns.CLASS_WORDS[word]] = true
+    elseif ns.FACTION_WORDS[word] then out.faction[word] = true
+    elseif ns.RACE_WORDS[word] then out.race[ns.RACE_WORDS[word]] = true
+    elseif #word >= 3 then
+      out.race[word] = true                       -- a race Merci doesn't know (yet)
+      unknown[#unknown + 1] = word
+    end
+  end
+  return out, unknown
+end
+
+-- tagString(set): the words of one kind as a stable string ("druid paladin"), or nil.
+local function tagString(set)
+  local list = {}
+  for w in pairs(set) do list[#list + 1] = w end
+  if #list == 0 then return nil end
+  table.sort(list)
+  return table.concat(list, " ")
+end
+
+-- NormTag(value, kind): one tag field of a template, cleaned. Words of another kind are
+-- dropped (class = "horde" means nothing). nil = untagged.
+function ns.NormTag(value, kind)
+  if value == nil then return nil end
+  local parsed = ns.ParseTags(value)
+  return tagString(parsed[kind])
+end
+
+-- SetTagsFromText(t, text): the editor's "Only for:" box. Fills t.class / t.race / t.faction.
+function ns.SetTagsFromText(t, text)
+  local parsed, unknown = ns.ParseTags(text)
+  for _, kind in ipairs(ns.TAG_KINDS) do t[kind] = tagString(parsed[kind]) end
+  return unknown
+end
+
+-- TagText(t): "druid, alliance" (what the "Only for:" box shows), or "" when untagged.
+function ns.TagText(t)
+  local words = {}
+  for _, kind in ipairs(ns.TAG_KINDS) do
+    if type(t[kind]) == "string" then
+      for w in t[kind]:gmatch("%S+") do words[#words + 1] = w end
+    end
+  end
+  return table.concat(words, ", ")
+end
+
+function ns.IsTagged(t)
+  return t ~= nil and (t.class ~= nil or t.race ~= nil or t.faction ~= nil)
+end
+
+-- RaceWord(englishRaceName): the giver's race as a tag word ("NightElf" -> "nightelf",
+-- "Scourge" -> "undead").
+function ns.RaceWord(name)
+  if type(name) ~= "string" then return nil end
+  local w = name:lower():gsub("[^%a]", "")
+  if w == "" then return nil end
+  return ns.RACE_WORDS[w] or w
+end
+
+-- TagsMatch(t, giver): may this line be said to this giver? A kind the line doesn't tag
+-- always matches. A tagged kind needs the giver's value, so when the game doesn't tell us
+-- (unknown or secret) the tagged line is left out and the untagged lines are used.
+local function inList(list, word)
+  if type(word) ~= "string" then return false end
+  for w in list:gmatch("%S+") do if w == word then return true end end
+  return false
+end
+function ns.TagsMatch(t, giver)
+  giver = giver or {}
+  if t.class and not inList(t.class, giver.class and giver.class:lower()) then return false end
+  if t.race and not inList(t.race, giver.race) then return false end
+  if t.faction and not inList(t.faction, giver.faction) then return false end
+  return true
+end
+
+-- ---------------------------------------------------------------------
 -- Chat channels for thanks. `click` = the game needs a hardware click to
 -- send it outdoors (say and emote). Those always show the prompt.
 -- ---------------------------------------------------------------------
@@ -92,7 +208,10 @@ ns.EST_LEVEL_LEN = 2
 --   text  the words; "\n" separates lines (up to 4)
 --   sex   "any" | "female" | "male": only used for givers of that sex (UnitSex)
 --   join  true = send all lines as one message joined by a space
+--   class, race, faction (v0.6.0) lower-case tag words, nil = everyone (see ParseTags)
 -- Tokens: {name} first name, {fullname} "First Last", {buff} the buff, {class}, {level}
+-- Gender switch (v0.6.0): {bulls/cows} = the first word for a male giver, the second for a
+-- female one (the first when the game doesn't say).
 
 -- ---------------------------------------------------------------------
 --   id        our own short id (saved in MerciDB.setsOn / MerciDB.sets)
@@ -171,9 +290,9 @@ function ns.LoadBuiltinSets(data, sourceName)
         lines = {}
       end
       for j, l in ipairs(lines) do
-        local text, sex, join
+        local text, sex, join, tags
         if type(l) == "string" then text = l
-        elseif type(l) == "table" and type(l.text) == "string" then text, sex, join = l.text, l.sex, l.join end
+        elseif type(l) == "table" and type(l.text) == "string" then text, sex, join, tags = l.text, l.sex, l.join, l end
         if not text then
           problem("line " .. j .. " of \"" .. set.name .. "\" is not text and was skipped.")
         else
@@ -185,7 +304,22 @@ function ns.LoadBuiltinSets(data, sourceName)
             problem("\"" .. set.name .. "\" has more than " .. ns.MAX_TEMPLATES .. " lines; the extra lines were skipped.")
             break
           else
-            set.templates[#set.templates + 1] = { text = cleaned, sex = (sex == "female" or sex == "male") and sex or "any", join = join == true }
+            local t = { text = cleaned, sex = (sex == "female" or sex == "male") and sex or "any", join = join == true }
+            if tags then
+              for _, kind in ipairs(ns.TAG_KINDS) do
+                if tags[kind] ~= nil then
+                  local _, unknown = ns.ParseTags(tags[kind])
+                  t[kind] = ns.NormTag(tags[kind], kind)
+                  if kind == "race" and #unknown > 0 then
+                    problem("line " .. j .. " of \"" .. set.name .. "\": \"" .. table.concat(unknown, ", ") .. "\" is not a race Merci knows (kept as a race tag; check the spelling).")
+                  end
+                  if t[kind] == nil then
+                    problem("line " .. j .. " of \"" .. set.name .. "\": " .. kind .. " = \"" .. tostring(tags[kind]) .. "\" has no " .. kind .. " Merci knows, so it was ignored.")
+                  end
+                end
+              end
+            end
+            set.templates[#set.templates + 1] = t
           end
         end
       end
@@ -274,6 +408,12 @@ ns.DEFAULTS = {
   cooldown = 10,            -- minutes between thanks to the same person
   ignoreListSkip = true,    -- also skip people on my Blizzard Ignore list
   dntClass = dnt,           -- thanks: classes never to thank
+  promptTimeout = 10,       -- v0.6.0: seconds a thanks waits in the approval box (0 = never)
+  -- v0.6.0: Daylight UI's fade choices for the buff list and the thanks prompt (DUI's own
+  -- fields and defaults). mode "never" = Always shown, so nothing changes until you pick a fade.
+  -- Without Daylight UI only `opacity` is used.
+  fadePanel  = { opacity = 1, mode = "never", alpha = 0, mouseover = true, target = false, targetEnemy = false, delay = 4.5 },
+  fadeThanks = { opacity = 1, mode = "never", alpha = 0, mouseover = true, target = false, targetEnemy = false, delay = 4.5 },
 }
 
 -- Spell ids that are only noise at login (proven Dec 8): never logged.
