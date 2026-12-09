@@ -1,0 +1,705 @@
+-- Merci, Panel.lua: the "Merci" popup with the nearby players who lack your buff.
+--
+-- Each row is a SECURE button: only secure buttons may cast a spell from a click.
+-- Proven on Forever (Dec 8): a nameplate token as the button's unit never casts, but a
+-- macro that targets the player by full name does. So every row runs:
+--   /stopmacro [combat]
+--   /targetexact First Last
+--   /cast [@target,help,nodead] <Buff>
+--   /targetlasttarget      (or /cleartarget when you had no target before)
+-- The last line is chosen in PreClick, just before the click acts, because only then
+-- do we know whether you have a target. Secure attributes can only change out of combat.
+local _, ns = ...
+if ns.off then return end
+
+local try, isTrue = ns.try, ns.isTrue
+local ROW_H, HEAD_H, FOOT_H, WIDTH = 24, 56, 30, 280   -- HEAD_H 56 (v0.4.2): header row, buff name line, status line
+local panel, rows, status, platesBtn, quietBtn, minus, plus, ticker = nil, {}, nil, nil, nil, nil, nil, nil
+local moverPlaced = false   -- Daylight UI's mover owns the panel's position
+
+-- Merci v0.4.5: the Shift-click buff is NOT chosen inside the macro any more.
+-- On Forever, a Shift-click or a right-click on a row only dimmed the list and cast
+-- nothing, even on people without the main buff. The row set
+-- type1/type2 + macrotext1/macrotext2 and put [mod:shift] inside the macro text. The
+-- secure button looks up the action for the click's button AND modifiers, so a modified
+-- click looks for "shift-type1" first; and a [mod:...] condition inside a macro run from
+-- a click is not dependable. Now each kind of click has its own attribute:
+--   type1 / macrotext1              plain left-click: the main buff
+--   shift-type1 / shift-macrotext1  Shift + left-click: the alternate (or the main buff
+--                                   when no alternate is set, so Shift never kills a click)
+-- No right-click attributes at all: a right-click on a row does nothing.
+-- MacroFor(full, spellName): the by-name macro for one spell, no conditions.
+function ns.MacroFor(full, spellName)
+  local hadTarget = isTrue(try(UnitExists, "target"))
+  return "/stopmacro [combat]\n/targetexact " .. full .. "\n/cast [@target,help,nodead] " .. spellName
+    .. "\n" .. (hadTarget and "/targetlasttarget" or "/cleartarget")
+end
+
+local RIGHT_ATTRS = { "type2", "macrotext2", "shift-type2", "shift-macrotext2" }
+
+-- ArmMacro(button, full, plainSpell, shiftSpell): out of combat only.
+--   full = nil            -> clear every click attribute (the click does nothing)
+--   plainSpell = nil      -> plain left-click does nothing (only Shift-click casts)
+--   shiftSpell = nil      -> Shift-click does nothing
+function ns.ArmMacro(b, full, plainSpell, shiftSpell)
+  if InCombatLockdown() then return nil end
+  -- shiftSpell == false: Shift + left does nothing (v0.4.6: the person already has the
+  -- alternate). nil with a plain spell (Buff Back): Shift + left does the same as plain.
+  if shiftSpell == false then shiftSpell = nil
+  elseif shiftSpell == nil and plainSpell ~= nil then shiftSpell = plainSpell end
+  local plain = (full and plainSpell) and ns.MacroFor(full, plainSpell) or nil
+  local shift = (full and shiftSpell) and ns.MacroFor(full, shiftSpell) or nil
+  local key = (plain or "-") .. "|" .. (shift or "-")
+  if b._merciArmed == key and b._merciRightCleared then return plain or shift end
+  b._merciArmed = key
+  b._merciRightCleared = true
+  b:SetAttribute("type1", plain and "macro" or nil); b:SetAttribute("macrotext1", plain)
+  b:SetAttribute("shift-type1", shift and "macro" or nil); b:SetAttribute("shift-macrotext1", shift)
+  for _, a in ipairs(RIGHT_ATTRS) do b:SetAttribute(a, nil) end
+  return plain or shift
+end
+
+-- ArmedText(button): the macros a row would run, for the debug log.
+function ns.ArmedText(b)
+  local p, sh = b:GetAttribute("macrotext1"), b:GetAttribute("shift-macrotext1")
+  return "left: " .. ((p or "none"):gsub("\n", " / ")) .. " | shift-left: " .. ((sh or "none"):gsub("\n", " / "))
+end
+
+-- ---------------------------------------------------------------------
+-- Rows
+-- ---------------------------------------------------------------------
+-- flash(row): a quick red blink: "that click did nothing".
+local function flash(r)
+  if not r.flash then
+    r.flash = r:CreateTexture(nil, "OVERLAY")
+    r.flash:SetAllPoints()
+  end
+  local c = ns.Color("BAD")
+  r.flash:SetColorTexture(c[1], c[2], c[3], 0.5)
+  r.flash:Show()
+  C_Timer.After(0.25, function() r.flash:Hide() end)
+end
+
+-- ---------------------------------------------------------------------
+-- Row click lock (v0.4)
+-- A second click while the first cast is still on the global cooldown makes the game say
+-- "Spell is not ready yet". So after a row is clicked, the WHOLE list is locked for
+-- ROW_LOCK seconds: every row's macro is cleared (out of combat, so allowed) and the rows
+-- are dimmed. The lock ends by itself, or at once when the game answers the cast with an
+-- error (see UI_ERROR_MESSAGE in Scan.lua), and then the list is painted again.
+-- ---------------------------------------------------------------------
+ns.ROW_LOCK = 1.5
+local lockUntil = 0
+local lockToken = 0
+
+function ns.ListLocked() return lockUntil > ns.now() end
+
+-- UnlockRows(): end the lock now (a cast error came back, or the time is up).
+function ns.UnlockRows()
+  if lockUntil == 0 then return end
+  lockUntil = 0
+  if ns.RefreshPanel then ns.RefreshPanel() end
+end
+
+-- LockRows(sec): lock the whole list. The row macros are cleared by the repaint below.
+function ns.LockRows(sec)
+  sec = sec or ns.ROW_LOCK
+  lockUntil = ns.now() + sec
+  lockToken = lockToken + 1
+  local mine = lockToken
+  for i = 1, 5 do
+    local r = rows[i]
+    if r then
+      ns.ArmMacro(r, nil, nil)
+      r:SetAlpha(0.4)
+    end
+  end
+  ns.Log("List locked for", sec, "s after a click.")
+  C_Timer.After(sec + 0.05, function()
+    if mine == lockToken and lockUntil ~= 0 and lockUntil <= ns.now() then
+      lockUntil = 0
+      ns.RefreshPanel()
+    end
+  end)
+end
+
+-- castable(s, b): can a plain click on this row cast the main buff now? Returns true, or
+-- false and a reason that reads well after the name ("<name> <reason>: not casting.").
+-- Looks at the person's live range (the list may be up to 2 s old).
+local function castable(s, b)
+  if s.has == true then return false, "already has " .. b.name end
+  local u = ns.FindUnit(s)
+  if not u then return false, "is not nearby any more" end
+  if ns.RangeOf(u, b) == false then return false, "is out of range" end
+  return true
+end
+
+-- shiftCastable(s, alt): can a Shift-click cast the alternate? true, or false and a reason.
+local function shiftCastable(s, alt)
+  if s.hasAlt == true then return false, "already has " .. alt.name end
+  local u = ns.FindUnit(s)
+  if not u then return false, "is not nearby any more" end
+  if ns.RangeOf(u, alt) == false then return false, "is out of range" end
+  return true
+end
+
+-- altName(): the Shift-click buff's name, or nil when none is set / known.
+local function altName()
+  local a = ns.AltBuff and ns.AltBuff()
+  return a and a.name or nil
+end
+ns.AltName = altName
+
+-- RowSpells(s, b): which spell a plain left-click and a Shift + left-click run on this row.
+--   plain: the main buff, unless the person has it
+--   shift: the alternate when one is set and the person lacks it; with no alternate set,
+--          the same as plain
+local function rowSpells(s, b)
+  local alt = ns.AltBuff and ns.AltBuff()
+  local plain = (s.has ~= true) and b.name or nil
+  local shift
+  if alt then
+    shift = (s.hasAlt ~= true) and alt.name or false
+  else
+    shift = plain
+  end
+  return plain, shift, alt
+end
+ns.RowSpells = rowSpells
+
+local function shiftHeld()
+  return IsShiftKeyDown ~= nil and isTrue(try(IsShiftKeyDown))
+end
+
+local function rowPreClick(self, button)
+  -- Wrapped in pcall: an error here must never stop the secure click.
+  local ok, err = pcall(function()
+    if button ~= nil and button ~= "LeftButton" then return end   -- right-click: nothing, no lock
+    local s = ns.slots[self.index]
+    local b = ns.CurrentBuff()
+    if InCombatLockdown() or not s or not b then return end
+    local shift = shiftHeld()
+    local plain, shiftSpell, alt = rowSpells(s, b)
+    local can, why
+    local spell
+    if shift and alt then
+      can, why = shiftCastable(s, alt)
+      spell = alt
+    else
+      can, why = castable(s, b)
+      spell = b
+    end
+    if not can then
+      -- This kind of click has nothing to cast. Clear the macro BEFORE the secure click
+      -- runs; the other kind of click keeps its own attribute until the next repaint...
+      -- so clear only the attribute for THIS click.
+      if shift then
+        self:SetAttribute("shift-type1", nil); self:SetAttribute("shift-macrotext1", nil)
+      else
+        self:SetAttribute("type1", nil); self:SetAttribute("macrotext1", nil)
+      end
+      self._merciArmed = nil
+      flash(self)
+      ns.Log(s.full .. " " .. why .. ": not casting.")
+      return
+    end
+    if ns.ListLocked() then
+      -- Both kinds of click are locked for 1.5 s after a click.
+      ns.ArmMacro(self, nil, nil)
+      ns.Debug((shift and "Shift-click" or "click") .. " ignored: the list is locked after the last click")
+      return
+    end
+    ns.ArmMacro(self, s.full, plain, shiftSpell)
+    self._merciCast = true
+    ns.pending = { key = s.key, guid = s.guid, full = s.full, name = s.name, t = ns.now(),
+      shift = shift and alt ~= nil, spell = spell.name, altName = alt and alt.name or nil, mainName = b.name }
+    ns.WatchResult(ns.pending)
+    ns.Debug((shift and "Shift-click " or "click ") .. s.full, ns.ArmedText(self))
+  end)
+  if not ok then ns.Debug("PreClick error:", err) end
+end
+
+local function makeRow(i)
+  local b = CreateFrame("Button", "MerciRow" .. i, panel, "SecureActionButtonTemplate")
+  b.index = i
+  b:SetHeight(ROW_H)
+  b:SetPoint("TOPLEFT", panel, "TOPLEFT", 8, -(HEAD_H + (i - 1) * ROW_H))
+  b:SetPoint("RIGHT", panel, "RIGHT", -8, 0)
+  b:RegisterForClicks("LeftButtonUp")   -- v0.4.5: left only; right-click does nothing
+  b:SetAttribute("useOnKeyDown", false)
+  b.bg = b:CreateTexture(nil, "BACKGROUND")
+  b.bg:SetAllPoints()
+  b.bg:SetColorTexture(1, 1, 1, 0.04)
+  b.hl = b:CreateTexture(nil, "HIGHLIGHT")
+  b.hl:SetAllPoints()
+  b.hl:SetColorTexture(1, 1, 1, 0.08)
+  b.dot = b:CreateTexture(nil, "OVERLAY")       -- range: green in range, red out, grey unknown
+  b.dot:SetSize(8, 8)
+  b.dot:SetPoint("LEFT", 6, 0)
+  b.name = ns.Text(b, "body", "LEFT")
+  b.name:SetPoint("LEFT", 20, 0)
+  b.name:SetPoint("RIGHT", b, "RIGHT", -92, 0)
+  b.name:SetWordWrap(false)
+  b.tag = ns.Text(b, "small", "RIGHT")          -- check mark when buffed, "gone?" when missing
+  b.tag:SetPoint("RIGHT", -56, 0)
+  b.lvl = ns.Text(b, "small", "RIGHT")
+  b.lvl:SetPoint("RIGHT", -6, 0)
+  b.lvl:SetWidth(46)
+  b:SetScript("PreClick", rowPreClick)
+  b:SetScript("PostClick", function(self, button)
+    -- The secure click has run. If it was a real cast, lock the whole list for a moment.
+    if button ~= nil and button ~= "LeftButton" then return end
+    if self._merciCast then
+      self._merciCast = nil
+      pcall(ns.LockRows, ns.ROW_LOCK)
+    end
+    C_Timer.After(1.2, function() ns.RefreshPanel() end)
+  end)
+  b:SetScript("OnEnter", function(self)
+    local s = ns.slots[self.index]
+    if not (s and GameTooltip) then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:AddLine(s.full)
+    GameTooltip:AddLine("Level " .. ns.show(s.level) .. " " .. ns.ClassName(s.class), 1, 1, 1)
+    GameTooltip:AddLine("Click to buff. Your target comes back afterwards. Greyed rows can't be cast.", 0.8, 0.8, 0.8, true)
+    local alt = altName()
+    if alt then GameTooltip:AddLine("Shift-click: " .. alt, 0.8, 0.8, 0.8, true) end
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end; ns.PanelLeft() end)
+  b:Hide()
+  return b
+end
+
+-- ---------------------------------------------------------------------
+-- The panel
+-- ---------------------------------------------------------------------
+-- Where the player put the list. With Daylight UI's mover we hand the new spot to DUI
+-- (me.SaveMover, DUI 1.25+), so it is the SAME place the Unlock Frames handle uses. If that
+-- call isn't there (older DUI), or there is no DUI mover, we keep our own copy in MerciDB.
+local function savePos()
+  if moverPlaced and ns.me and ns.me.SaveMover then
+    if ns.try(ns.me.SaveMover, "panel") ~= false then ns.db().posOwn = nil; return end
+  end
+  local a, _, b, x, y = panel:GetPoint(1)
+  if a then ns.db().pos.panel = { a, b, x, y }; ns.db().posOwn = true end
+end
+
+-- Hover: is the mouse over the list? (IsMouseOver is the modern call; MouseIsOver the old one.)
+local function hovering()
+  if not (panel and panel:IsShown()) then return false end
+  if panel.IsMouseOver then return ns.isTrue(try(panel.IsMouseOver, panel)) end
+  if MouseIsOver then return ns.isTrue(try(MouseIsOver, panel)) end
+  return false
+end
+ns.Hovering = hovering
+
+-- PanelLeft(): the mouse may have left the list: catch up at once (the list was frozen).
+-- Moving from the panel onto one of its rows also fires OnLeave, so we check after a beat.
+function ns.PanelLeft()
+  C_Timer.After(0.05, function() if panel and not hovering() then ns.RefreshPanel() end end)
+end
+
+local function build()
+  if panel then return end
+  -- SecureHandlerStateTemplate lets the game itself hide the panel when combat starts
+  -- (a frame holding secure buttons can't be hidden by addon code during combat).
+  panel = CreateFrame("Frame", "MerciPanel", UIParent, "SecureHandlerStateTemplate,BackdropTemplate")
+  panel:SetSize(WIDTH, HEAD_H + ROW_H + FOOT_H)
+  panel:SetFrameStrata("MEDIUM")
+  panel:SetClampedToScreen(true)
+  ns.Skin(panel, { window = true })
+
+  panel:EnableMouse(true)
+  panel:SetScript("OnLeave", function() ns.PanelLeft() end)
+
+  -- Title bar: Ctrl+drag moves the whole list without unlocking Daylight UI.
+  local bar = CreateFrame("Frame", nil, panel)
+  bar:SetHeight(24)
+  bar:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, 0)
+  bar:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -92, 0)
+  bar:EnableMouse(true)
+  bar:RegisterForDrag("LeftButton")
+  bar:SetScript("OnDragStart", function()
+    if InCombatLockdown() then return end
+    -- With the DUI mover a plain drag does nothing (Ctrl is needed); without it a plain drag works.
+    local ctrl = IsControlKeyDown and IsControlKeyDown()
+    if moverPlaced and not ctrl then return end
+    if not (ctrl or not moverPlaced) then return end
+    panel:SetMovable(true)
+    panel:StartMoving()
+    panel.dragging = true
+  end)
+  bar:SetScript("OnDragStop", function()
+    if not panel.dragging then return end
+    panel.dragging = nil
+    panel:StopMovingOrSizing()
+    savePos()
+  end)
+  bar:SetScript("OnEnter", function(self)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:AddLine("Merci")
+    if panel.buffName and panel.buffName._merciFull then
+      GameTooltip:AddLine(panel.buffName._merciFull, 0.9, 0.9, 0.9)
+    end
+    GameTooltip:AddLine(moverPlaced and "Ctrl+drag to move this list." or "Drag to move this list.", 0.8, 0.8, 0.8, true)
+    GameTooltip:AddLine("Right-click for settings.", 0.8, 0.8, 0.8, true)
+    GameTooltip:Show()
+  end)
+  -- v0.4.2: right-click on the title opens Merci's options. Left-drag (Ctrl+drag with the DUI
+  -- mover) still moves the list: a drag is registered for the left button only.
+  bar:SetScript("OnMouseUp", function(_, button)
+    if button ~= "RightButton" then return end
+    if InCombatLockdown() then ns.Print("settings can't be opened in combat.") return end
+    if ns.OpenOptions then ns.OpenOptions() end
+  end)
+  bar:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+  panel.bar = bar
+
+  local title = ns.Text(panel, "head", "LEFT")
+  title:SetPoint("TOPLEFT", 10, -8)
+  title:SetPoint("RIGHT", panel, "RIGHT", -96, 0)
+  title:SetWordWrap(false)
+  title:SetText("Merci")
+  title:SetTextColor(ns.Accent())
+  panel.title = title
+  -- v0.4.2: the buff's name on its own line under the header row (the header has "Merci" on
+  -- the left and Rescan on the right), so long names like "Power Word: Fortitude" fit.
+  local buffName = ns.Text(panel, "small", "LEFT")
+  buffName:SetPoint("TOPLEFT", 10, -25)
+  buffName:SetPoint("RIGHT", panel, "RIGHT", -10, 0)
+  buffName:SetWordWrap(false)
+  panel.buffName = buffName
+
+  status = ns.Text(panel, "small", "LEFT")
+  status:SetPoint("TOPLEFT", 10, -40)
+  status:SetPoint("RIGHT", panel, "RIGHT", -30, 0)
+  status:SetWordWrap(false)
+  local close = ns.Close(panel, function() ns.SetShown(false) end)
+  close:SetPoint("TOPRIGHT", -6, -6)
+
+  -- Rescan: look again right now (the list also looks every 2 seconds and when a nameplate
+  -- appears or goes). A click here always updates, even though the mouse is over the list.
+  local rescan = ns.Button(panel, "Rescan", 18)
+  rescan:SetWidth(52)
+  rescan:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -34, -6)
+  rescan:SetScript("OnClick", function() ns.RefreshPanel(true, true) end)
+  panel.rescan = rescan
+
+  for i = 1, 5 do rows[i] = makeRow(i) end
+
+  -- Footer: Quiet for N minutes, with a - / + spinner.
+  quietBtn = ns.Button(panel, "Quiet 5 min", 20)
+  quietBtn:SetWidth(110)
+  quietBtn:SetPoint("BOTTOMLEFT", 10, 6)
+  quietBtn:SetScript("OnClick", function()
+    -- pcall: an error here must be visible in the log, not swallowed
+    local ok, err = pcall(function()
+      if ns.IsQuiet() then ns.Wake() else ns.Quiet(ns.Get("quietMinutes")) end
+    end)
+    if not ok then ns.Log("Quiet button error:", err) end
+  end)
+  minus = ns.Button(panel, "-", 20); minus:SetWidth(22)
+  minus:SetPoint("LEFT", quietBtn, "RIGHT", 4, 0)
+  plus = ns.Button(panel, "+", 20); plus:SetWidth(22)
+  plus:SetPoint("LEFT", minus, "RIGHT", 2, 0)
+  local function spin(d)
+    local m = math.max(1, math.min(60, (ns.Get("quietMinutes") or 5) + d))
+    ns.Set("quietMinutes", m)
+    ns.RefreshPanel()
+  end
+  minus:SetScript("OnClick", function() spin(-1) end)
+  plus:SetScript("OnClick", function() spin(1) end)
+  -- Shown instead of the rows while friendly nameplates are off.
+  platesBtn = ns.Button(panel, "Turn them on", 20)
+  platesBtn:SetWidth(110)
+  platesBtn:SetPoint("TOPLEFT", 10, -HEAD_H)
+  platesBtn:SetScript("OnClick", function()
+    if InCombatLockdown() then return end
+    try(SetCVar, "nameplateShowFriendlyPlayers", "1")
+    ns.Log("Friendly player nameplates turned on.")
+    ns.RefreshPanel()
+  end)
+  platesBtn:Hide()
+
+  -- Placement: Daylight UI's movers (/dui unlock) when there, else drag it.
+  local placed = false
+  if ns.me and ns.me.RegisterMover then
+    placed = ns.try(ns.me.RegisterMover, panel, "panel", "Merci: buff list",
+      ns.PANEL_DEFAULT, { page = "Merci.buffing" }) == true
+  end
+  moverPlaced = placed
+  local own = ns.db().pos.panel
+  if placed then
+    -- Only when DUI can't save a Ctrl+drag (no me.SaveMover) do we put our own saved spot back.
+    if own and ns.db().posOwn and not (ns.me and ns.me.SaveMover) then
+      panel:ClearAllPoints(); panel:SetPoint(own[1], UIParent, own[2], own[3], own[4])
+    end
+  else
+    if own then panel:SetPoint(own[1], UIParent, own[2], own[3], own[4])
+    else
+      local d = ns.PANEL_DEFAULT
+      panel:SetPoint(d[1], d[2], d[3], d[4], d[5])
+    end
+    panel:SetMovable(true)
+  end
+
+  -- The game hides the panel in combat, and shows it again after; our next refresh
+  -- then hides it again if Merci should be off.
+  -- v0.3: no trailing "; show" (it would re-show a panel Merci hid on purpose). After combat,
+  -- PLAYER_REGEN_ENABLED refreshes and decides.
+  if RegisterStateDriver then pcall(RegisterStateDriver, panel, "visibility", "[combat] hide") end
+  -- The footer buttons sit above the secure rows, so a row can never cover them. Done last,
+  -- and inside pcall: a failure here must never stop the rest of the panel from being built
+  -- (a half-built panel would leave the list empty).
+  pcall(function()
+    local base = panel.GetFrameLevel and panel:GetFrameLevel()
+    if type(base) ~= "number" then return end
+    for _, fb in ipairs({ quietBtn, minus, plus }) do
+      if fb.SetFrameLevel then fb:SetFrameLevel(base + 10) end
+    end
+  end)
+
+  panel:Hide()
+end
+
+-- ---------------------------------------------------------------------
+-- Drawing
+-- ---------------------------------------------------------------------
+local function paintRows(b, size)
+  local GOOD, BAD, OFF = ns.Color("GOOD"), ns.Color("BAD"), ns.Color("OFF")
+  local last = 0
+  for i = 1, 5 do
+    local r, s = rows[i], ns.slots[i]
+    if s and i <= size then
+      last = i
+      r.name:SetText(s.full)
+      r.name:SetTextColor(ns.ClassColor(s.class))
+      r.lvl:SetText("L" .. ns.show(s.level))
+      local c = (s.inRange == true and GOOD) or (s.inRange == false and BAD) or OFF
+      r.dot:SetColorTexture(c[1], c[2], c[3], 1)
+      if (s.miss or 0) > 0 then r.tag:SetText("gone?")
+      elseif s.has == true then r.tag:SetText("|TInterface\\RaidFrame\\ReadyCheck-Ready:14|t")
+      else r.tag:SetText("") end
+      r:SetAlpha((ns.RowSpent(s) or ns.ListLocked()) and 0.4 or 1)
+      -- Only a row that can be cast now gets its macros. Out of range or missing: no macro,
+      -- so a click does nothing (PreClick then flashes the row and logs). Already has the
+      -- main buff but not the Shift-click buff (v0.4.5): dimmed, plain left does nothing,
+      -- Shift + left casts the alternate.
+      if s.inRange ~= false and (s.miss or 0) == 0 and not ns.ListLocked() then
+        local plain, shiftSpell = rowSpells(s, b)
+        if plain or shiftSpell then ns.ArmMacro(r, s.full, plain, shiftSpell) else ns.ArmMacro(r, nil, nil) end
+      else
+        ns.ArmMacro(r, nil, nil)
+      end
+      if not r:IsShown() then r:Show() end
+    else
+      ns.ArmMacro(r, nil, nil)
+      if r:IsShown() then r:Hide() end
+    end
+  end
+  return last
+end
+
+-- ---------------------------------------------------------------------
+-- Quiet (v0.3 rework). While quiet: no rows, "Quiet — m:ss" with a live countdown and a
+-- Wake button; thanks prompts and Automatic sends are suspended. It ends by itself.
+-- ---------------------------------------------------------------------
+function ns.IsQuiet() return (ns.quietUntil or 0) > ns.now() end
+
+local quietTicker
+local function stopQuietTicker() if quietTicker then quietTicker:Cancel(); quietTicker = nil end end
+
+local function countdownText()
+  local left = math.max(0, math.ceil(ns.quietUntil - ns.now()))
+  return string.format("Quiet \226\128\148 %d:%02d", math.floor(left / 60), left % 60)
+end
+
+
+-- RefreshPanel(force): redraw. While the mouse is over the list it only refreshes the facts
+-- (range dot, check mark) and keeps every row where it is; force = true (the Rescan button)
+-- does a full update anyway.
+-- manual = true: the Rescan button was clicked; the scan summary goes to the log.
+-- setStatus(text, color): only touch the status line when something changed, so the
+-- window doesn't visibly flicker every refresh.
+-- setBuffName(name): the buff's name on its own line. If it is wider than the line (a very
+-- long name, or a large font), it is shortened with "..." and the full name is kept for the
+-- title tooltip.
+local function setBuffName(name)
+  local fs = panel.buffName
+  if not fs then return end
+  if fs._merciFull == name then return end
+  fs._merciFull = name
+  fs:SetText(name)
+  local avail = WIDTH - 20
+  local w = fs.GetStringWidth and fs:GetStringWidth()
+  if type(w) == "number" and w > avail and #name > 3 then
+    local cut = name
+    while #cut > 1 do
+      cut = cut:sub(1, -2)
+      fs:SetText(cut .. "...")
+      w = fs:GetStringWidth()
+      if type(w) ~= "number" or w <= avail then break end
+    end
+  end
+end
+
+local function setStatus(text, color)
+  if status._merciText ~= text then status._merciText = text; status:SetText(text) end
+  if color and status._merciColor ~= color then status._merciColor = color; status:SetTextColor(color[1], color[2], color[3]) end
+end
+
+local lastPanelError
+-- PaintedRows(): what the list shows right now, one entry per row frame: shown?, name, whether
+-- a click would cast (its macro is armed), and the dimming. Used by /merci why.
+function ns.PaintedRows()
+  local out = {}
+  for i = 1, 5 do
+    local r = rows[i]
+    if r and r:IsShown() then
+      out[#out + 1] = { index = i, name = (ns.slots[i] and ns.slots[i].full) or "?",
+        armed = (r:GetAttribute("macrotext1") or r:GetAttribute("shift-macrotext1")) ~= nil, grey = ns.slots[i] and ns.RowSpent(ns.slots[i]) or false }
+    end
+  end
+  return out
+end
+function ns.LastPanelError() return lastPanelError end
+function ns.RefreshPanel(force, manual)
+  if not panel or InCombatLockdown() then return end
+  local hold = (force ~= true) and hovering()
+  local ok, err = pcall(function()
+    local on, why = ns.Gate()
+    local b = ns.CurrentBuff()
+    local userWants = not ns.db().hidden
+    local quiet = why == "quiet"
+    local plates = why == "friendly nameplates are off"
+    if not userWants or (not on and not quiet and not plates) then
+      paintRows(b or {}, 0)
+      panel:Hide()
+      if manual then ns.GateSummary(userWants and why or "you hid the Merci window (/merci shows it)", true) end
+      return
+    end
+    panel.title:SetText("Merci")
+    setBuffName(b and b.name or "")
+    local used = 0
+    platesBtn:SetShown(plates)
+    if on then
+      local st = {}
+      ns.UpdateModel(hold, st)
+      -- The summary: always on Rescan, and whenever nothing was listed while plates are visible.
+      local rowsShown = 0
+      for i = 1, 5 do if ns.slots[i] then rowsShown = rowsShown + 1 end end
+      st.rows = rowsShown
+      if manual or ((st.listed or 0) == 0 and (st.plates or 0) > 0) then ns.LogSummary(st, manual) end
+      local size = math.max(1, math.min(5, ns.Get("listSize") or 4))
+      used = paintRows(b, size)
+      local low, pct = ns.LowMana()
+      if low then
+        local c = ns.Color("BAD")
+        setStatus("Low mana (" .. pct .. "%)", c)
+      else
+        local c = ns.Color("LABEL")
+        setStatus(used == 0 and "Nobody nearby needs it." or "Click a name to buff.", c)
+      end
+    else
+      paintRows(b or {}, 0)
+      if manual then ns.GateSummary(why, true) end
+      local c = ns.Color("WARN")
+      if quiet then
+        setStatus(countdownText(), c)
+      else
+        setStatus("Friendly nameplates are off.", c)
+        used = 1
+      end
+    end
+    if ns.IsQuiet() then ns.SetButtonText(quietBtn, "Wake")
+    else ns.SetButtonText(quietBtn, "Quiet " .. (ns.Get("quietMinutes") or 5) .. " min") end
+    local h = HEAD_H + math.max(used, 1) * ROW_H + FOOT_H
+    if panel._merciHeight ~= h then panel._merciHeight = h; panel:SetHeight(h) end
+    if not panel:IsShown() then panel:Show() end
+  end)
+  if not ok and err ~= lastPanelError then
+    lastPanelError = err
+    ns.Log("panel error:", err)   -- always in the log (v0.3): a silent error here leaves the list empty
+  end
+end
+
+function ns.Quiet(minutes)
+  minutes = tonumber(minutes) or tonumber(ns.Get("quietMinutes")) or 5
+  minutes = math.max(1, math.min(60, minutes))
+  ns.quietUntil = ns.now() + minutes * 60
+  ns.Log("Quiet for", minutes, "min.")
+  stopQuietTicker()
+  -- one tick a second only while quiet, for the countdown; it also ends quiet on time
+  quietTicker = C_Timer.NewTicker(1, function()
+    if not ns.IsQuiet() then
+      stopQuietTicker()
+      ns.quietUntil = 0
+      ns.Log("Awake.")
+      ns.RefreshPanel()
+      if ns.ResumeThanks then ns.ResumeThanks() end
+    elseif not InCombatLockdown() then
+      ns.RefreshPanel()
+    end
+  end)
+  if ns.SuspendThanks then ns.SuspendThanks() end
+  ns.RefreshPanel()
+end
+
+function ns.Wake()
+  local was = ns.IsQuiet()
+  stopQuietTicker()
+  ns.quietUntil = 0
+  if was then ns.Log("Awake.") end
+  ns.RefreshPanel()
+  if was and ns.ResumeThanks then ns.ResumeThanks() end
+end
+
+-- SetShown(on): the player's own show/hide (/merci, the close X). Remembered.
+function ns.SetShown(on)
+  ns.db().hidden = not on
+  if InCombatLockdown() then ns.Print("will update after combat.") return end
+  ns.RefreshPanel()
+end
+function ns.TogglePanel() ns.SetShown(ns.db().hidden == true) end
+
+-- Start: build the panel and tick every 2 seconds (the tick does nothing in combat).
+ns.On("PLAYER_LOGIN", function()
+  local built, berr = pcall(build)
+  if not built then ns.Log("The buff list window could not be built:", berr) end
+  if ns.Get("autoPlates") and not ns.PlatesOn() and not InCombatLockdown() then
+    try(SetCVar, "nameplateShowFriendlyPlayers", "1")
+  end
+  if not ns.PlatesOn() then
+    ns.Print("is paused: friendly player nameplates are off. The Merci window has a button to turn them on.")
+  end
+  -- A wrapper: the game passes the ticker object to the callback, which must not count as "force".
+  ticker = C_Timer.NewTicker(ns.TICK, function() ns.RefreshPanel() end)
+  ns.RefreshPanel()
+end)
+local function soon()
+  C_Timer.After(0.2, function()
+    -- v0.3: don't Show() here first. The refresh below shows the panel itself when Merci
+    -- should be on, so a panel that stays hidden (combat just ended while Merci is off,
+    -- quiet in a city...) doesn't flash for a moment.
+    ns.RefreshPanel()
+  end)
+end
+
+-- A nameplate appeared or went: look again soon, but at most about every 0.3 s however many
+-- plates change at once (a busy city fires a lot of these).
+local scanQueued = false
+local function plateChanged()
+  if scanQueued then return end
+  scanQueued = true
+  C_Timer.After(0.3, function() scanQueued = false; ns.RefreshPanel() end)
+end
+ns.On("NAME_PLATE_UNIT_ADDED", plateChanged)
+ns.On("NAME_PLATE_UNIT_REMOVED", plateChanged)
+ns.On("PLAYER_REGEN_ENABLED", soon)
+ns.On("GROUP_ROSTER_UPDATE", soon)
+ns.On("PLAYER_ENTERING_WORLD", soon)
+ns.On("ZONE_CHANGED_NEW_AREA", soon)
+ns.On("PLAYER_UPDATE_RESTING", soon)
+ns.On("CVAR_UPDATE", soon)

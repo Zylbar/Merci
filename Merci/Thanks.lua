@@ -1,0 +1,804 @@
+-- Merci, Thanks.lua: noticing who buffed you, choosing a thank-you message, and
+-- the thanks prompt (Send Thanks, arrows through the templates, Buff Back).
+--
+-- Proven Dec 8: when a player buffs you, UNIT_AURA's aura.sourceUnit is a nameplate
+-- token ("nameplate7") if the giver has a visible nameplate. From it we read the
+-- full name (plate text), GUID, class, level and sex. World buffs come with no
+-- source (or isFromPlayerOrPlayerPet = false) and are ignored.
+local _, ns = ...
+if ns.off then return end
+
+local try, plainStr, plainNum, plainBool, isTrue = ns.try, ns.plainStr, ns.plainNum, ns.plainBool, ns.isTrue
+
+local queue = {}          -- givers waiting for a prompt: { giver..., buffs = { "Arcane Intellect" }, t }
+local lastThanked = {}    -- lastThanked[alias] = GetTime() when this person was thanked / dismissed
+local aliasOwner = {}     -- aliasOwner[alias] = the set of aliases that mean the same person
+local handled = {}        -- handled[item] = true once the prompt for it was sent or dismissed
+local lastPick            -- the template table used last (random never repeats it)
+local cycleAt = 0         -- position for "cycle" mode
+local quietUntil = 0      -- no thanks for buffs present at login / zone change
+local prompt              -- the prompt window, built on first use
+
+-- ---------------------------------------------------------------------
+-- Who is the giver?
+-- ---------------------------------------------------------------------
+local SEX = { [2] = "male", [3] = "female" }   -- UnitSex: 1 = unknown, 2 = male, 3 = female
+
+-- isFull(name): a "First Last" name (has a space), not just a first name.
+local function isFull(name) return type(name) == "string" and name:find("%s") ~= nil end
+
+-- ResolveFull(g, unit): make g.full the full "First Last" name. Sources, in order:
+--   1. the plate text of the source unit, or of a nameplate of the same GUID (ns.PlateFull)
+--   2. Merci's cache of GUID -> full name (filled by the list scans)
+--   3. the name the game gives for the GUID (GetPlayerInfoByGUID)
+-- If none gives a two-word name, g.full stays the first name (and a whisper may bounce;
+-- the retry then tries the others). v0.2 whispered "Grace" first and bounced.
+local function resolveFull(g, unit)
+  if isFull(g.full) then return end
+  -- (candidates are checked one by one, never put in a list: a nil would cut ipairs short)
+  local c = ns.PlateFull(unit)
+  if isFull(c) then g.full = c; ns.RememberFull(g.guid, c); return end
+  if g.guid then
+    for i = 1, 40 do
+      local u = "nameplate" .. i
+      if u ~= unit and plainStr(try(UnitGUID, u)) == g.guid then
+        c = ns.PlateFull(u)
+        if isFull(c) then g.full = c; ns.RememberFull(g.guid, c); return end
+        break
+      end
+    end
+  end
+  local byGuid = ns.GuidFull(g.guid)
+  if isFull(byGuid) then g.full = byGuid; ns.RememberFull(g.guid, byGuid) end
+end
+
+local function giverFrom(unit)
+  if not (unit and isTrue(try(UnitExists, unit)) and isTrue(try(UnitIsPlayer, unit))) then return nil end
+  if isTrue(try(UnitIsUnit, unit, "player")) then return nil end
+  local g = {}
+  g.guid = plainStr(try(UnitGUID, unit))
+  g.name = plainStr(try(UnitName, unit))
+  g.full = nil
+  resolveFull(g, unit)
+  g.full = g.full or g.name
+  if not g.full then return nil end
+  g.name = g.name or g.full:match("^(%S+)")
+  local _, cls = try(UnitClass, unit)
+  g.class = plainStr(cls)
+  g.level = plainNum(try(UnitLevel, unit))
+  g.sex = SEX[plainNum(try(UnitSex, unit)) or 1]      -- nil when unknown
+  g.key = g.guid or g.full
+  return g
+end
+
+-- ---------------------------------------------------------------------
+-- Templates: pick, fill in tokens, make chat-safe
+-- ---------------------------------------------------------------------
+
+-- Pool(giver): every line the ticked sets (or all sets, with Chaos) can say to this giver,
+-- as { t = template, set = set name }. A template tagged Female or Male is only used when
+-- the giver's sex is known and matches. Empty lines are skipped. The random pick is uniform
+-- over this pool, so a set with more lines is drawn more often. An empty pool = no thanks.
+function ns.Pool(giver)
+  local out = {}
+  for _, set in ipairs(ns.ChosenSets()) do
+    for _, t in ipairs(ns.SetLines(set)) do
+      if t.text ~= "" and (t.sex == "any" or (giver and giver.sex == t.sex)) then
+        out[#out + 1] = { t = t, set = set.name, setId = set.id }
+      end
+    end
+  end
+  return out
+end
+
+-- pickIndex(list): which entry to show first, by the message mode.
+local function pickIndex(list)
+  if #list == 0 then return nil end
+  local mode = ns.Get("msgMode")
+  if mode == "fixed" then return 1 end
+  if mode == "cycle" then
+    cycleAt = (cycleAt % #list) + 1
+    return cycleAt
+  end
+  -- random, never the same line twice in a row (unless it's the only one)
+  local choices = {}
+  for i, e in ipairs(list) do if e.t ~= lastPick or #list == 1 then choices[#choices + 1] = i end end
+  return choices[math.random(#choices)]
+end
+ns.PickIndex = pickIndex
+function ns._testSetLast(t) lastPick = t end   -- for the simulation tests: "this line was just sent"
+
+-- safe(v): a token's value with no pipe or control characters.
+local function safe(v) return (tostring(v or ""):gsub("[%c|]", "")) end
+
+-- Expand(text, giver, buff): fill in {name}, {fullname}, {buff} ({spell}), {class}, {level}.
+function ns.Expand(text, giver, buff)
+  giver = giver or {}
+  local values = {
+    name = giver.name or "friend",
+    fullname = giver.full or giver.name or "friend",
+    buff = buff or "the buff",
+    class = giver.class and ns.ClassName(giver.class) or "",
+    level = giver.level and tostring(giver.level) or "",
+  }
+  values.spell = values.buff
+  return (text:gsub("{(%a+)}", function(word)
+    local v = values[word:lower()]
+    if v == nil then return "{" .. word .. "}" end      -- not a token: leave it as typed
+    return safe(v)
+  end))
+end
+
+-- escape(s): chat reserves "|" for its codes, so a typed "|" is sent as "||".
+local function escape(s) return (s:gsub("|", "||")) end
+
+-- Fit(s): trim so the escaped text is at most 255 bytes, at the last word boundary.
+function ns.Fit(s)
+  s = s:gsub("%s+$", "")
+  if #escape(s) <= ns.MAX_CHAT_LEN then return escape(s) end
+  local cut = s
+  while #escape(cut) > ns.MAX_CHAT_LEN do
+    local shorter = cut:match("^(.*)%s+%S*$")             -- drop the last word
+    if not shorter or shorter == "" then
+      cut = ns.usub(cut, math.max(1, ns.ulen(cut) - 1))  -- one very long word: cut letters
+    else
+      cut = shorter
+    end
+  end
+  return escape(cut)
+end
+
+-- Lines(t, giver, buff): the chat lines this template sends, filled in and chat-safe.
+function ns.Lines(t, giver, buff)
+  local lines = ns.SplitLines(ns.Expand(t.text, giver, buff))
+  if t.join and #lines > 1 then lines = { table.concat(lines, " ") } end
+  for i, l in ipairs(lines) do lines[i] = ns.Fit(l) end
+  return lines
+end
+
+-- EstimateLength(text): the longest a filled-in line could be, for the editor's warning.
+-- {name}/{fullname} count 24, {level} 2, {buff} and {class} the longest real names.
+local longestBuff, longestClass = 0, 0
+local function measureLongest()
+  if longestBuff > 0 then return end
+  for _, n in ipairs(ns.ALL_BUFF_NAMES) do longestBuff = math.max(longestBuff, ns.ulen(n)) end
+  for _, c in ipairs(ns.CLASSES) do longestClass = math.max(longestClass, ns.ulen(ns.ClassName(c))) end
+end
+function ns.EstimateLength(text, join)
+  measureLongest()
+  local fake = {
+    name = string.rep("x", ns.EST_NAME_LEN), fullname = string.rep("x", ns.EST_NAME_LEN),
+    buff = string.rep("x", longestBuff), spell = string.rep("x", longestBuff),
+    class = string.rep("x", longestClass), level = string.rep("x", ns.EST_LEVEL_LEN),
+  }
+  local worst, joined = 0, {}
+  for _, line in ipairs(ns.SplitLines(text)) do
+    local filled = line:gsub("{(%a+)}", function(w) return fake[w:lower()] end)
+    local n = ns.ulen(filled) + select(2, filled:gsub("|", ""))   -- each "|" is sent as "||"
+    worst = math.max(worst, n)
+    joined[#joined + 1] = n
+  end
+  if join and #joined > 1 then
+    local sum = #joined - 1
+    for _, n in ipairs(joined) do sum = sum + n end
+    worst = sum
+  end
+  return worst
+end
+
+-- ---------------------------------------------------------------------
+-- Sending
+-- ---------------------------------------------------------------------
+local lastWhisper     -- { target, giver, lines = {...}, t, tried } to retry with another name form
+local knownName = {}  -- knownName[guid] = the name form that worked after a bounce
+
+local function send(channel, line, target)
+  local fn = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+  if not fn then return false end
+  local ok, err = pcall(fn, line, channel, nil, target)
+  if not ok then ns.Log("Couldn't send on", channel .. ":", err) end
+  return ok
+end
+
+-- whisperTarget(giver): the name to whisper. Forever names are "First Last"; which
+-- form /whisper accepts needs an in-game check, so we start with the full name and
+-- retry once with another form if the game says no such player (see CHAT_MSG_SYSTEM).
+local function whisperTarget(giver)
+  local known = giver.guid and knownName[giver.guid]
+  if known and not (isFull(giver.full) and not isFull(known)) then return known end
+  return giver.full or giver.name
+end
+
+-- CanSend(channel): false and a reason when the channel can't be used now.
+function ns.CanSend(channel, giver)
+  if channel == "WHISPER" and not (giver and whisperTarget(giver)) then return false, "no name to whisper" end
+  if channel == "PARTY" and not isTrue(try(IsInGroup)) then return false, "you're not in a group" end
+  if channel == "GUILD" and not isTrue(try(IsInGuild)) then return false, "you're not in a guild" end
+  return true
+end
+
+-- SendLine(channel, giver, line)
+function ns.SendLine(channel, giver, line)
+  local target = channel == "WHISPER" and whisperTarget(giver) or nil
+  if channel == "WHISPER" then
+    -- Remember what went to this name, in order: each bounce message stands for one
+    -- line, so a bounce re-sends the oldest line that has not been retried yet.
+    local w = lastWhisper
+    if w and w.target == target and ns.now() - w.t < 10 then
+      table.insert(w.lines, line); w.t = ns.now()
+    else
+      lastWhisper = { target = target, giver = giver, lines = { line }, t = ns.now(), tried = { [target] = true } }
+    end
+  end
+  return send(channel, line, target)
+end
+
+-- SendAll(channel, giver, lines): whisper, guild and party may send every line without a
+-- click; the lines go out 1.5 s apart.
+function ns.SendAll(channel, giver, lines)
+  for i, line in ipairs(lines) do
+    if i == 1 then ns.SendLine(channel, giver, line)
+    else C_Timer.After((i - 1) * ns.LINE_DELAY, function() ns.SendLine(channel, giver, line) end) end
+  end
+end
+
+-- ---------------------------------------------------------------------
+-- Whisper bounces (v0.3)
+--
+-- A whisper to a name the game doesn't know prints the yellow system line
+-- "No player named 'X' is currently playing.". Merci then re-sends that line to another
+-- form of the name. Merci whispers the full "First Last" first (resolveFull above), so a
+-- bounce should be rare; the retry is a safety net. While a retry is possible, that one
+-- system line is hidden from the chat window (a narrow, time-limited message filter that
+-- only matches the exact name Merci just whispered).
+-- ---------------------------------------------------------------------
+local RETRY_WINDOW = 6      -- seconds after a whisper in which a bounce is Merci's
+local SUPPRESS_MAX = 4      -- never hide more system lines than this for one whisper
+
+local function notFoundText(name)
+  local fmt = plainStr(ERR_CHAT_PLAYER_NOT_FOUND_S)
+  if fmt then
+    local ok, t = pcall(string.format, fmt, name)
+    if ok then return t end
+  end
+  return "No player named '" .. name .. "' is currently playing."
+end
+
+-- The filter: hide the bounce line only for the exact name Merci just whispered, only
+-- while a retry is possible, and only a few times.
+local function systemFilter(_, _, text)
+  text = plainStr(text)
+  local w = lastWhisper
+  if not (text and w and w.suppress) then return false end
+  if ns.now() - w.t > RETRY_WINDOW then return false end
+  if (w.hidden or 0) >= SUPPRESS_MAX then return false end
+  if text ~= notFoundText(w.suppress) then return false end
+  w.hidden = (w.hidden or 0) + 1
+  return true
+end
+if ChatFrame_AddMessageEventFilter then
+  pcall(ChatFrame_AddMessageEventFilter, "CHAT_MSG_SYSTEM", systemFilter)
+end
+ns._systemFilter = systemFilter   -- for the simulation tests
+
+-- nextAlt(w): another form of the giver's name that we have not tried yet, full names first.
+local function nextAlt(w)
+  local g = w.giver
+  local cands = {}
+  local function add(n) if n and n ~= "" then cands[#cands + 1] = n end end
+  add(g.full)
+  if g.guid then add(ns.GuidFull(g.guid)) end
+  add(g.name)
+  -- full ("First Last") names before single-word ones
+  table.sort(cands, function(x, y) return (x:find("%s") and 1 or 0) > (y:find("%s") and 1 or 0) end)
+  for _, n in ipairs(cands) do
+    if not w.tried[n] then return n end
+  end
+  return nil
+end
+
+ns.On("CHAT_MSG_SYSTEM", function(_, text)
+  text = plainStr(text)
+  local w = lastWhisper
+  if not (text and w and ns.now() - w.t < RETRY_WINDOW and #w.lines > 0) then return end
+  if text ~= notFoundText(w.target) then return end
+  -- A later bounce of a line that was already re-sent under the alternative name.
+  if w.alt then
+    local line = table.remove(w.lines, 1)
+    w.altBounced = true
+    ns.Log("Whisper retry to " .. w.alt .. " failed too: no player by that name.")
+    return
+  end
+  local alt = nextAlt(w)
+  if not alt then
+    w.suppress = nil                      -- nothing to retry: let the game's message be seen
+    return ns.Log("Whisper to", w.target, "failed: no other form of the name is known.")
+  end
+  w.suppress = w.target                   -- hide this bounce (and the ones of the other lines)
+  ns.Log("Whisper to", w.target, "failed; retrying as", alt)
+  w.tried[alt] = true
+  w.alt = alt
+  local line = table.remove(w.lines, 1)
+  send("WHISPER", line, alt)
+  -- Outcome: if no bounce for the new name arrives within 3 s, the retry went through.
+  C_Timer.After(3, function()
+    if w.alt == alt and not w.altBounced then
+      if w.giver.guid then knownName[w.giver.guid] = alt end   -- remember only a name that worked
+      ns.Log("Whisper retry to " .. alt .. ": no error came back, so it went through.")
+    end
+    w.suppress = nil
+  end)
+end)
+
+-- ---------------------------------------------------------------------
+-- Noticing buffs
+-- ---------------------------------------------------------------------
+-- ---------------------------------------------------------------------
+-- One person, several names (v0.3)
+-- A giver can be seen with a GUID, a full "First Last" name or only a first name, and the
+-- source token can change. The cooldown and the "already handled" memory are keyed by ALL
+-- the aliases of a person, so the same buff reported again can't slip past them.
+-- ---------------------------------------------------------------------
+local function aliases(g)
+  local out = {}
+  if g.guid then out[#out + 1] = "g:" .. g.guid end
+  if g.full then out[#out + 1] = "n:" .. g.full:lower() end
+  return out
+end
+
+-- MarkThanked(g): remember now for every alias of this person.
+local function markThanked(g)
+  local t = ns.now()
+  local group = {}
+  for _, a in ipairs(aliases(g)) do
+    group[a] = true
+    for b in pairs(aliasOwner[a] or {}) do group[b] = true end
+  end
+  for a in pairs(group) do
+    lastThanked[a] = t
+    aliasOwner[a] = group
+  end
+end
+
+-- ThankedAgo(g): seconds since this person was last thanked/dismissed, or nil.
+local function thankedAgo(g)
+  local best
+  for _, a in ipairs(aliases(g)) do
+    local t = lastThanked[a]
+    if t and (not best or t > best) then best = t end
+  end
+  if best then return ns.now() - best end
+end
+
+local function samePerson(a, b)
+  if a.guid and b.guid then return a.guid == b.guid end
+  if a.full and b.full and a.full:lower() == b.full:lower() then return true end
+  -- one of them only has a first name: compare first names
+  if a.name and b.name and a.name:lower() == b.name:lower() then
+    local aShort = not (a.full and a.full:find("%s"))
+    local bShort = not (b.full and b.full:find("%s"))
+    return aShort or bShort
+  end
+  return false
+end
+
+-- joinBuffs(list): "A", "A and B", "A, B and C".
+local function joinBuffs(list)
+  if #list == 1 then return list[1] end
+  return table.concat(list, ", ", 1, #list - 1) .. " and " .. list[#list]
+end
+
+local function enqueue(g, buffs)
+  for _, q in ipairs(queue) do
+    if samePerson(q.giver, g) and ns.now() - q.t <= ns.MERGE_SECONDS then
+      -- Several buffs from one person in a short time: one prompt (req 32).
+      for _, buff in ipairs(buffs) do table.insert(q.buffs, buff) end
+      q.dirty = true      -- the prompt re-fills {buff} if no line was sent yet
+      if ns.RefreshPrompt then ns.RefreshPrompt() end
+      return true
+    end
+  end
+  return false
+end
+
+-- thank(g, buffs): one thanks event for one giver; buffs = every buff that giver cast on you in
+-- the 2 s window (see collect below). Chooses and sends (or queues) ONE message.
+local function thank(g, buffs)
+  if not ns.Get("thanks") then return end
+  if ns.Get("offInInstances") and isTrue(try(IsInInstance)) then return end
+  local no, why = ns.DoNotThank(g)
+  if no then return ns.Log("Not thanking", g.full .. ":", why .. ".") end
+  -- Nothing to say? (no set ticked, empty sets, or only lines for the other sex): stay silent.
+  local pool = ns.Pool(g)
+  if #pool == 0 then
+    return ns.Log("No thanks sent to", g.full .. ": the chosen sets have no line for them.")
+  end
+  if ns.IsQuiet and ns.IsQuiet() then
+    return ns.Log("Quiet: not thanking", g.full .. ".")
+  end
+  if enqueue(g, buffs) then return end
+  local cd = (ns.Get("cooldown") or 10) * 60
+  local ago = thankedAgo(g)
+  if ago and ago < cd then
+    return ns.Debug("Thanks cooldown for", g.full)
+  end
+  markThanked(g)
+  local item = { key = g.key, giver = g, buffs = buffs, t = ns.now(), channel = ns.Get("channel") }
+  -- Automatic mode: whisper, guild and party go out at once. Say and emote need a click.
+  local channel = item.channel
+  if ns.Get("thanksMode") == "automatic" and not ns.CHANNEL_NEEDS_CLICK[channel] and ns.CanSend(channel, g) then
+    local i = pickIndex(pool)
+    if i then
+      lastPick = pool[i].t
+      ns.SendAll(channel, g, ns.Lines(pool[i].t, g, joinBuffs(buffs)))
+      ns.Log("Thanked", g.full, "automatically (" .. ns.CHANNEL_LABEL[channel] .. ", " .. pool[i].set .. ").")
+      return
+    end
+  end
+  table.insert(queue, item)
+  if ns.ShowPrompt then ns.ShowPrompt() end
+end
+
+-- ---------------------------------------------------------------------
+-- The 2-second wait (v0.4)
+-- A person often casts several buffs on you one after another. Merci waits THANKS_WAIT
+-- seconds after the FIRST buff from a giver, collects every buff that same giver casts in
+-- that window, and then makes ONE thanks (one line chosen, one message sent or one prompt),
+-- naming all the buffs ({buff} = "Fortitude and Spirit"). The 10-minute per-person cooldown,
+-- the Automatic/Approved modes and the prompt work exactly as before; they just see one event.
+-- ---------------------------------------------------------------------
+ns.THANKS_WAIT = 2
+local waiting = {}     -- waiting[i] = { giver, buffs = { "A", "B" }, dead = false }
+
+local function collect(g, buff)
+  ns.Log(g.full, "buffed you with", buff .. ".")
+  for _, w in ipairs(waiting) do
+    if not w.dead and samePerson(w.giver, g) then
+      local seen = false
+      for _, b in ipairs(w.buffs) do if b == buff then seen = true end end
+      if not seen then table.insert(w.buffs, buff) end
+      -- a better name for the same person (full name instead of first name only)
+      if not isFull(w.giver.full) and isFull(g.full) then w.giver = g end
+      return
+    end
+  end
+  local entry = { giver = g, buffs = { buff }, dead = false }
+  table.insert(waiting, entry)
+  C_Timer.After(ns.THANKS_WAIT, function()
+    for i, w in ipairs(waiting) do if w == entry then table.remove(waiting, i); break end end
+    if entry.dead then return end
+    local ok, err = pcall(thank, entry.giver, entry.buffs)
+    if not ok then ns.Log("Thanks error:", err) end
+  end)
+end
+
+ns.On("PLAYER_ENTERING_WORLD", function() quietUntil = ns.now() + 5 end)
+
+-- AuraWhy(...): one log line per refused aura, but each distinct reason at most once a
+-- minute, so a busy city doesn't fill the log. It is what tells us WHY no thanks went out.
+local lastWhy, lastWhyAt = {}, {}
+local function auraWhy(key, ...)
+  local t = ns.now()
+  if lastWhy[key] and t - lastWhyAt[key] < 60 then return end
+  lastWhy[key], lastWhyAt[key] = true, t
+  ns.Log("Buff on you not thanked:", ...)
+end
+
+ns.On("UNIT_AURA", function(_, unit, info)
+  if unit ~= "player" then return end
+  local t = ns.now()
+  info = ns.plainTable(info)
+  if not info then return auraWhy("noinfo", "the game's aura data could not be read (secret or missing).") end
+  if info.isFullUpdate then
+    -- A full refresh after login / zoning: old buffs, not new ones (the 5 s login quiet
+    -- covers this too). Logged only in debug so it doesn't fill the log.
+    return ns.Debug("UNIT_AURA full update ignored")
+  end
+  if t < quietUntil then return auraWhy("login", "ignored: within 5 s of login or a zone change.") end
+  local added = ns.plainTable(info.addedAuras)
+  if not added then return end
+  for _, aura in ipairs(added) do
+    aura = ns.plainTable(aura)
+    if aura and plainBool(aura.isHelpful) ~= false then
+      -- v0.4.1: NO test on isFromPlayerOrPlayerPet. That flag means "applied by ANY player or
+      -- a player's pet" (documented), and world buffs carry it false with no source, but we
+      -- no longer depend on it: what decides is the source unit (a player who is not you).
+      local src = plainStr(aura.sourceUnit)
+      local dur = plainNum(aura.duration)
+      local id = plainNum(aura.spellId)
+      local buff = plainStr(aura.name) or (id and plainStr(try(C_Spell.GetSpellName, id))) or "a buff"
+      if not src then
+        auraWhy("nosrc" .. buff, buff .. ": no source (a world buff, or the game didn't say who cast it).")
+      elseif dur and dur < 120 then
+        auraWhy("short" .. buff, buff .. ": lasts under 2 minutes (a short effect, not a buff to thank for).")
+      else
+        -- dur nil / unknown (secret): still thank; the source decides.
+        local g = giverFrom(src)
+        if g then
+          collect(g, buff)
+        else
+          auraWhy("giver" .. buff, buff .. ": the giver (" .. src .. ") could not be read as another player.")
+        end
+      end
+    end
+  end
+end)
+
+-- ---------------------------------------------------------------------
+-- The prompt
+-- ---------------------------------------------------------------------
+local P = {}   -- the prompt's parts and state: item, list, index, lines, lineAt
+
+local function current() return queue[1] end
+
+local function buffText(item) return joinBuffs(item.buffs) end
+
+-- choose(item): (re)build the template list for the item's channel and pick one.
+local function choose(item, step)
+  local keep = step and P.index and P.list and P.list[P.index]
+  P.list = ns.Pool(item.giver)
+  if step and keep and #P.list > 0 then
+    -- arrows: step from where we were (find the same template again; the pool may have changed)
+    local at = 1
+    for i, e in ipairs(P.list) do if e.t == keep.t then at = i end end
+    P.index = ((at - 1 + step) % #P.list) + 1
+  else
+    P.index = pickIndex(P.list)
+  end
+  local e = P.index and P.list[P.index]
+  P.lines = e and ns.Lines(e.t, item.giver, buffText(item)) or {}
+  P.lineAt = 1
+end
+
+local function build()
+  if prompt then return end
+  local f = CreateFrame("Frame", "MerciThanks", UIParent, "SecureHandlerStateTemplate,BackdropTemplate")
+  f:SetSize(340, 168)
+  f:SetFrameStrata("DIALOG")
+  f:SetClampedToScreen(true)
+  local inner = CreateFrame("Frame", "MerciThanksInner", f, "BackdropTemplate")
+  inner:SetAllPoints(f)
+  inner:EnableMouse(true)
+  P.inner = inner
+  ns.Skin(inner, { window = true })
+  P.title = ns.Text(inner, "head", "LEFT")
+  P.title:SetPoint("TOPLEFT", 12, -10)
+  P.title:SetPoint("RIGHT", f, "RIGHT", -34, 0)
+  P.title:SetWordWrap(false)
+  P.sub = ns.Text(inner, "small", "LEFT")
+  P.sub:SetPoint("TOPLEFT", 12, -28)
+  P.sub:SetPoint("RIGHT", f, "RIGHT", -12, 0)
+  local close = ns.Close(inner, function() ns.SkipPrompt() end)
+  close:SetPoint("TOPRIGHT", -6, -6)
+  P.preview = ns.Text(inner, "body", "LEFT")
+  P.preview:SetPoint("TOPLEFT", 12, -48)
+  P.preview:SetPoint("RIGHT", f, "RIGHT", -12, 0)
+  P.preview:SetHeight(64)
+  P.preview:SetJustifyV("TOP")
+  P.preview:SetWordWrap(true)
+
+  local prev = ns.Button(inner, "<", 20); prev:SetWidth(24)
+  prev:SetPoint("BOTTOMLEFT", 12, 40)
+  local nxt = ns.Button(inner, ">", 20); nxt:SetWidth(24)
+  nxt:SetPoint("LEFT", prev, "RIGHT", 4, 0)
+  prev:SetScript("OnClick", function() local it = current(); if it then choose(it, -1); ns.RefreshPrompt() end end)
+  nxt:SetScript("OnClick", function() local it = current(); if it then choose(it, 1); ns.RefreshPrompt() end end)
+  P.count = ns.Text(inner, "small", "LEFT")
+  P.count:SetPoint("LEFT", nxt, "RIGHT", 6, 0)
+
+  -- Channel for this prompt: click to step through them.
+  P.chan = ns.Button(inner, "Whisper", 20); P.chan:SetWidth(80)
+  P.chan:SetPoint("BOTTOMRIGHT", -12, 40)
+  P.count:SetPoint("RIGHT", P.chan, "LEFT", -6, 0)   -- the set name may be long: stop before the channel button
+  P.count:SetWordWrap(false)
+  P.chan:SetScript("OnClick", function()
+    local it = current(); if not it then return end
+    local i = 1
+    for k, c in ipairs(ns.CHANNELS) do if c == it.channel then i = k end end
+    it.channel = ns.CHANNELS[(i % #ns.CHANNELS) + 1]
+    choose(it); ns.RefreshPrompt()
+  end)
+
+  P.send = ns.Button(inner, "Send Thanks", 24); P.send:SetWidth(120)
+  P.send:SetPoint("BOTTOMLEFT", 12, 10)
+  P.send:SetScript("OnClick", function() ns.SendFromPrompt() end)
+  -- The window's own pieces live in an insecure child. The window itself is a secure state
+  -- driver frame: a visibility driver that says "; show" re-shows it whenever its state is
+  -- re-checked out of combat, so Merci never hides the window itself any more. It hides and
+  -- shows the CHILD. (Even if some driver shows the window, an empty window is invisible.)
+
+  -- Buff Back: a secure button with the same by-name macro as the list rows.
+  local bb = CreateFrame("Button", "MerciBuffBack", inner, "SecureActionButtonTemplate,BackdropTemplate")
+  bb:SetSize(110, 24)
+  bb:SetPoint("LEFT", P.send, "RIGHT", 8, 0)
+  bb:RegisterForClicks("LeftButtonUp")   -- v0.4.5: left only, like the list rows
+  bb:SetAttribute("useOnKeyDown", false)
+  ns.Skin(bb, {})
+  bb.label = ns.Text(bb, "body", "CENTER")
+  bb.label:SetPoint("CENTER")
+  bb.label:SetText("Buff Back")
+  bb:SetScript("PreClick", function(self)
+    pcall(function()
+      local it, b = current(), ns.CurrentBuff()
+      if InCombatLockdown() or not (it and b) then return end
+      ns.ArmMacro(self, it.giver.full, b.name)
+      ns.pending = { key = it.giver.key, guid = it.giver.guid, full = it.giver.full, name = it.giver.name, t = ns.now(), spell = b.name }
+      if ns.WatchResult then ns.WatchResult(ns.pending) end
+    end)
+  end)
+  bb:SetScript("PostClick", function() ns.Log("Buff Back on", (current() and current().giver.full) or "?") end)
+  P.buffBack = bb
+
+  local skip = ns.Button(inner, "Skip", 24); skip:SetWidth(60)
+  skip:SetPoint("BOTTOMRIGHT", -12, 10)
+  skip:SetScript("OnClick", function() ns.SkipPrompt() end)
+
+  local placed = false
+  if ns.me and ns.me.RegisterMover then
+    placed = ns.try(ns.me.RegisterMover, f, "thanks", "Merci: thanks prompt",
+      { "CENTER", UIParent, "CENTER", 0, 200 }, { page = "Merci.thanks" }) == true
+  end
+  if not placed then
+    local p = ns.db().pos.thanks
+    if p then f:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else f:SetPoint("CENTER", 0, 200) end
+    f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", function(self) if not InCombatLockdown() then self:StartMoving() end end)
+    f:SetScript("OnDragStop", function(self)
+      self:StopMovingOrSizing()
+      local a, _, b, x, y = self:GetPoint(1)
+      ns.db().pos.thanks = { a, b, x, y }
+    end)
+  end
+  -- The game hides it in combat (it holds a secure button). v0.3: NO trailing "; show".
+  -- With "; show" the driver showed the window again whenever its state was re-checked out of
+  -- combat, so a prompt that Merci had just hidden (after Send, or the X) popped back up.
+  -- Coming back after combat is done by PLAYER_REGEN_ENABLED below, only if someone waits.
+  if RegisterStateDriver then pcall(RegisterStateDriver, f, "visibility", "[combat] hide") end
+  -- Escape closes it and dismisses the giver, like the X. The keyboard is only captured while
+  -- the prompt is shown, so Escape works normally the rest of the time.
+  if f.EnableKeyboard then f:EnableKeyboard(false) end
+  f:SetScript("OnKeyDown", function(self, key)
+    if key == "ESCAPE" then
+      if self.SetPropagateKeyboardInput then pcall(self.SetPropagateKeyboardInput, self, false) end
+      ns.SkipPrompt()
+    elseif self.SetPropagateKeyboardInput then
+      pcall(self.SetPropagateKeyboardInput, self, true)
+    end
+  end)
+  f:Show()          -- the outer window stays up (invisible); the child holds everything
+  inner:Hide()
+  prompt = f
+end
+
+-- ShowInner / HideInner: the visible part of the prompt.
+local function showInner()
+  if not P.inner then return end
+  P.inner:Show()
+  if prompt.EnableKeyboard then prompt:EnableKeyboard(true) end
+end
+local function hideInner()
+  if not P.inner then return end
+  P.inner:Hide()
+  if prompt and prompt.EnableKeyboard then prompt:EnableKeyboard(false) end
+end
+ns.PromptShown = function() return P.inner ~= nil and P.inner:IsShown() end
+
+function ns.RefreshPrompt()
+  if not prompt or InCombatLockdown() then return end
+  local it = current()
+  if not it then hideInner(); return end
+  local g = it.giver
+  P.title:SetText(g.full .. " buffed you")
+  P.title:SetTextColor(ns.ClassColor(g.class))
+  local more = #queue > 1 and ("   (+" .. (#queue - 1) .. " more)") or ""
+  P.sub:SetText(buffText(it) .. (g.level and ("  ·  level " .. g.level) or "") .. more)
+  if not P.lines or P.item ~= it then P.item = it; choose(it)
+  elseif it.dirty and P.lineAt == 1 and P.index and P.list[P.index] then
+    P.lines = ns.Lines(P.list[P.index].t, g, buffText(it))   -- same template, more buffs
+  end
+  it.dirty = nil
+  if #P.lines == 0 then
+    P.preview:SetText("No line fits (check the chosen sets in the thanks options).")
+  else
+    -- The lines are already chat-safe ("|" escaped as "||"), and a font string shows
+    -- "||" as one "|", so they display exactly as chat will. Sent lines are greyed.
+    local shown = {}
+    for i, l in ipairs(P.lines) do
+      shown[i] = (i < P.lineAt) and ("|cff808080" .. l .. "|r") or l
+    end
+    P.preview:SetText(table.concat(shown, "\n"))
+  end
+  local cur = P.index and P.list[P.index]
+  P.count:SetText(cur and (P.index .. "/" .. #P.list .. "  ·  " .. cur.set) or "0/0")
+  ns.SetButtonText(P.chan, ns.CHANNEL_LABEL[it.channel])
+  local ok, why = ns.CanSend(it.channel, g)
+  local label = "Send Thanks"
+  if #P.lines > 1 and ns.CHANNEL_NEEDS_CLICK[it.channel] then label = "Send " .. P.lineAt .. "/" .. #P.lines end
+  ns.SetButtonText(P.send, ok and label or why)
+  P.send:SetAlpha(ok and #P.lines > 0 and 1 or 0.5)
+  local b = ns.CurrentBuff()
+  if b and g.full then
+    ns.ArmMacro(P.buffBack, g.full, b.name)
+    P.buffBack.label:SetText("Buff Back")
+    P.buffBack:SetAlpha(1)
+  else
+    ns.ArmMacro(P.buffBack, nil, nil)
+    P.buffBack:SetAlpha(0.35)
+  end
+  showInner()
+end
+
+function ns.ShowPrompt()
+  build()
+  ns.RefreshPrompt()
+end
+
+-- finishItem(it): this giver's thanks is over (sent, or dismissed with X / Skip / Escape).
+-- It leaves the queue, is marked handled, and its cooldown starts now, so the same buff
+-- reported again by the game can't bring the prompt back.
+local function finishItem(it)
+  for i, q in ipairs(queue) do if q == it then table.remove(queue, i); break end end
+  handled[it] = true
+  markThanked(it.giver)
+  if P.item == it then P.item, P.lines = nil, nil end
+end
+local function dropHandled()
+  for i = #queue, 1, -1 do if handled[queue[i]] then table.remove(queue, i) end end
+end
+
+local function nextItem()
+  local it = current()
+  if it then finishItem(it) end
+  dropHandled()
+  P.item, P.lines = nil, nil
+  ns.RefreshPrompt()
+end
+
+function ns.SkipPrompt()
+  local it = current()
+  if it then ns.Debug("Skipped thanks for", it.giver.full) end
+  nextItem()
+end
+
+-- SuspendThanks / ResumeThanks: Quiet suspends prompts. Waiting givers are dropped when
+-- quiet starts (they are not shown later), and nothing new is queued while quiet.
+function ns.SuspendThanks()
+  for _, w in ipairs(waiting) do w.dead = true end   -- givers still inside their 2 s wait
+  wipe(waiting)
+  for _, q in ipairs(queue) do handled[q] = true end
+  wipe(queue)
+  P.item, P.lines = nil, nil
+  hideInner()
+end
+function ns.ResumeThanks() end
+
+-- SendFromPrompt(): the Send Thanks click. Whisper, guild and party send all lines
+-- (1.5 s apart). Say and emote send one line per click ("Send 2/4"), because the game
+-- needs a hardware click for each of those outdoors (to be verified on Forever).
+function ns.SendFromPrompt()
+  local it = current()
+  if not it or #P.lines == 0 then return end
+  local ok, why = ns.CanSend(it.channel, it.giver)
+  if not ok then return ns.Print("can't send:", why) end
+  if P.index then lastPick = P.list[P.index].t end
+  if ns.CHANNEL_NEEDS_CLICK[it.channel] then
+    ns.SendLine(it.channel, it.giver, P.lines[P.lineAt])
+    P.lineAt = P.lineAt + 1
+    if P.lineAt <= #P.lines then return ns.RefreshPrompt() end
+  else
+    ns.SendAll(it.channel, it.giver, P.lines)
+  end
+  ns.Log("Thanked", it.giver.full, "(" .. ns.CHANNEL_LABEL[it.channel] .. ").")
+  nextItem()
+end
+
+ns.On("PLAYER_REGEN_ENABLED", function()
+  C_Timer.After(0.3, function()
+    if prompt and not InCombatLockdown() then prompt:Show() end   -- the driver hid the outer window in combat
+    dropHandled()
+    if #queue > 0 then ns.ShowPrompt() end
+  end)
+end)
+
+-- For the template editor's preview: a sample giver.
+ns.SAMPLE_GIVER = { name = "Aelia", full = "Aelia Brightwater", class = "PRIEST", level = 42, sex = "female" }
