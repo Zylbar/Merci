@@ -113,6 +113,20 @@ end
 ns.FADE_MODES = { never = "Always", ooc = "Fade out of combat", combat = "Fade in combat",
   always = "Fade until mouseover", float = "Only when something changes" }
 ns.FADE_MODE_ORDER = { "never", "ooc", "combat", "always", "float" }
+ns.PANEL_FADE_MODES = { never = "Always", always = "Fade until mouseover", float = "Only when something changes" }
+ns.PANEL_FADE_MODE_ORDER = { "never", "always", "float" }
+
+-- MigratePanelFadeMode(): v0.6.4: a saved buff-window Visible of "Fade out of combat" (ooc) or
+-- "Fade in combat" (combat) becomes "Always" (never).
+function ns.MigratePanelFadeMode()
+  local key = ns.FADE_PATH.panel .. ".mode"
+  local m = ns.Get(key)
+  if m == "ooc" or m == "combat" then
+    ns.Set(key, "never")
+    return true
+  end
+  return false
+end
 
 function ns.FadeItems(area, extraOff)
   local prefix = ns.FADE_PATH[area] .. "."
@@ -126,8 +140,12 @@ function ns.FadeItems(area, extraOff)
       disabled = pageOff },
   }
   if not ns.CanFade() then return items end
+  -- v0.6.4: the buff window is always hidden in combat and in a group, so its Visible dropdown
+  -- leaves out the two combat-based choices. The thanks window keeps all five.
+  local modes, order = ns.FADE_MODES, ns.FADE_MODE_ORDER
+  if area == "panel" then modes, order = ns.PANEL_FADE_MODES, ns.PANEL_FADE_MODE_ORDER end
   local more = {
-    { type = "dropdown", key = prefix .. "mode", label = "Visible", values = ns.FADE_MODES, order = ns.FADE_MODE_ORDER,
+    { type = "dropdown", key = prefix .. "mode", label = "Visible", values = modes, order = order,
       fallback = "never", fadeOnly = true, disabled = pageOff,
       desc = "Fade out of combat: fades a while after a fight. Fade in combat: fades a while into a fight (Merci hides in a fight anyway, so this works like Always). Fade until mouseover: stays faded until your mouse is over it. Only when something changes: gone until your mouse is over it or " .. change .. ". In a fight Merci is always hidden, because the game protects its buttons." .. (area == "thanks" and " A thanks keeps counting down its Timeout while the window is faded." or "") },
     { type = "slider", key = prefix .. "alpha", label = "Faded opacity", min = 0, max = 0.9, step = 0.05, unit = "%",
@@ -144,4 +162,5 @@ end
 ns.On("PLAYER_LOGIN", function()
   -- Panel.lua builds the list at PLAYER_LOGIN first (it registered earlier).
   if not ns.JoinFade() then ns.ApplyOpacity() end
+  ns.MigratePanelFadeMode()
 end)

@@ -110,7 +110,6 @@ ns.OPTIONS = { pages = {
           desc = "Buffing a flagged player can flag you too." },
       } },
       { label = "When to stay quiet", items = {
-        { type = "toggle", key = "offInGroups", label = "Off in a group or raid" },
         { type = "toggle", key = "offInInstances", label = "Off inside instances" },
         { type = "toggle", key = "quietInCities", label = "Quiet in cities" },
         { type = "toggle", key = "quietAtInns", label = "Quiet at inns" },

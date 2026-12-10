@@ -93,7 +93,7 @@ function ns.OpenBlocker(open)
   local text = {
     ["at an inn"] = "Merci is quiet: you're resting at an inn. Turn off 'Quiet at inns' in the options to see the list here",
     ["in a city"] = "Merci is quiet: you're resting in a city. Turn off 'Quiet in cities' in the options to see the list here",
-    ["in a group"] = "Merci is off in a group or raid. Turn off 'Off in a group or raid' in the options to see the list here",
+    ["in a group"] = "Merci's buff list is off in a group or raid",
     ["in an instance"] = "Merci is off inside instances. Turn off 'Off inside instances' in the options to see the list here",
     ["dead"] = "you are dead or a ghost",
   }
@@ -189,7 +189,8 @@ function ns.OpenFromCommand()
   end
   if blocker then
     ns.Log("/merci: did not open: " .. blocker .. ". Window: " .. before .. " | saved before: " .. savedBefore)
-    say("Merci window not shown: " .. blocker .. ".")
+    if blocker == "Merci's buff list is off in a group or raid" then say(blocker .. ".")
+    else say("Merci window not shown: " .. blocker .. ".") end
     return
   end
   -- v0.6.4: while Quiet is running, bare /merci ends it early and brings the window back (only

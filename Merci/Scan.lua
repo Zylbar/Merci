@@ -24,7 +24,8 @@ function ns.Gate()
   if not ns.CurrentBuff() then return false, "no buff to offer" end
   if InCombatLockdown() then return false, "combat" end
   if isTrue(try(UnitIsDeadOrGhost, "player")) then return false, "dead" end
-  if ns.Get("offInGroups") and (isTrue(try(IsInRaid)) or isTrue(try(IsInGroup))) then return false, "in a group" end
+  -- v0.6.4: the buff list is always off in a group or raid (no option any more).
+  if isTrue(try(IsInRaid)) or isTrue(try(IsInGroup)) then return false, "in a group" end
   if ns.Get("offInInstances") then
     local inside = try(IsInInstance)
     if isTrue(inside) then return false, "in an instance" end
