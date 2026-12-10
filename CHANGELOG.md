@@ -10,6 +10,10 @@
   - **Background and border:** a **Background** switch and Daylight UI's own rows: Use Daylight UI global style, border, border glow, background opacity. With an older Daylight UI that lacks them, a plain Background opacity slider instead.
   - Without Daylight UI the same settings are on Merci's own page in the game's AddOns options, minus the font list, border and glow.
 
+- **Bare `/merci` always opens the buff list** (it used to toggle it, so when the window was "shown" but invisible it could be hidden instead). `/merci hide` hides it. Every `/merci` writes one log line with what it did, the window's shown/visible/alpha/scale/position, and the saved values that decide whether it can show (hidden flag, enabled, opacity, fade mode, scale, campfire). If the window can't show, a chat line says why. An error in the command is logged and said in chat.
+- **`/merci reset`:** centers both windows, puts scale and opacity back to 100%, and clears the saved hidden flag, a saved "Merci is off" and a fade mode other than Always.
+- An explicit `/merci` lifts a saved "Merci is off", clears the saved hidden flag, brings an Opacity of 0% back to 100%, centers the window if its place is off the screen, and keeps Daylight UI's fade awake for 30 seconds (so the campfire scene can't keep it at alpha 0).
+
 ## 0.6.1 (2026-12-09): fixes from the first real-game log of 0.6.0
 
 - **Secret values:** Forever hides parts of buff data from addons. Merci tested one of those fields directly, which raised an error dozens of times an hour and made it miss some buffs. Every buff field is now read safely. When the game hides an update completely, Merci lists your buffs itself and finds the new one.

@@ -1,0 +1,252 @@
+-- Merci, Open.lua (v0.6.2): "/merci" always says what it did, and "/merci reset".
+--
+-- "/merci" intermittently did nothing: no window, no chat line, and the log only showed a
+-- normal load. "/reload" and logout did not help; a full game exit did once. Two things could
+-- make the window "shown" but invisible, and both survive /reload:
+--   * Daylight UI's fade. Merci asked to go away with Daylight UI's campfire scene
+--     (me.HushWithCampfire), and Daylight UI then sets the list's alpha to 0 while you sit by
+--     the campfire (the log of that session shows "Welcoming Campfire"). Merci's wake only
+--     lasted a second.
+--   * The saved hidden flag (MerciDB.hidden) or a gate (a group, an instance, quiet...):
+--     "/merci" was a toggle and said nothing, so a window that is "hidden" looked broken.
+-- Now every "/merci" writes one log line with what happened and the window's state (shown,
+-- visible, alpha, scale, point, flags), prints a chat line when the window can't show or
+-- couldn't be made visible, and on an explicit open forces the window visible: the hidden
+-- flag is cleared, and while you are by a campfire the fade is kept awake
+-- (ns.FORCE_VISIBLE_SECONDS) so the list shows.
+local _, ns = ...
+if ns.off then return end
+local try, plainNum = ns.try, ns.plainNum
+
+ns.FORCE_VISIBLE_SECONDS = 30
+local forceUntil = 0
+
+-- ---------------------------------------------------------------------
+-- The campfire scene (Daylight UI). Its state: "idle", "sitting", "resting".
+-- DaylightUI_QoL is a separate addon, so it is looked up by name, guarded.
+-- ---------------------------------------------------------------------
+function ns.CampfireState()
+  if type(GetAddOnGlobal) ~= "function" then return nil end
+  local q = try(GetAddOnGlobal, "DaylightUI_QoL", "Campfire")
+  if type(q) ~= "table" then return nil end
+  local s = q.state
+  if type(s) == "string" and not ns.issecret(s) then return s end
+  return nil
+end
+local function sitting() return ns.CampfireState() == "sitting" end
+
+-- The wake function handed to Daylight UI's fade: true for a moment after something changed,
+-- or while an explicit open keeps the window visible by the campfire.
+function ns.PanelWake()
+  if ns.FadeAwake and ns.FadeAwake("panel") then return true end
+  return ns.now() < forceUntil
+end
+
+-- ---------------------------------------------------------------------
+-- State of a window, for the log
+-- ---------------------------------------------------------------------
+local function num(v) return plainNum(v) end
+
+-- FrameState(f): "shown=yes visible=yes alpha=1.00 scale=1.00 point=RIGHT,UIParent,RIGHT,-130,-30"
+function ns.FrameState(f)
+  if not f then return "not built" end
+  local out = {}
+  local function yn(v) if v == nil then return "?" end return v and "yes" or "no" end
+  local shown = f.IsShown and try(f.IsShown, f)
+  local visible = f.IsVisible and try(f.IsVisible, f)
+  out[#out + 1] = "shown=" .. yn(ns.plainBool(shown))
+  out[#out + 1] = "visible=" .. yn(ns.plainBool(visible))
+  out[#out + 1] = "alpha=" .. (num(f.GetAlpha and try(f.GetAlpha, f)) and string.format("%.2f", num(try(f.GetAlpha, f))) or "?")
+  local sc = num(f.GetScale and try(f.GetScale, f))
+  out[#out + 1] = "scale=" .. (sc and string.format("%.2f", sc) or "?")
+  local ok, a, rel, b, x, y = pcall(f.GetPoint, f, 1)
+  if ok and type(a) == "string" then
+    local relName = "UIParent"
+    if rel and rel ~= UIParent and rel.GetName then relName = tostring(try(rel.GetName, rel) or "frame") end
+    out[#out + 1] = string.format("point=%s,%s,%s,%s,%s", a, relName, tostring(b), tostring(num(x) or "?"), tostring(num(y) or "?"))
+  else
+    out[#out + 1] = "point=?"
+  end
+  return table.concat(out, " ")
+end
+
+local function panelFrame() return ns.PanelFrame and ns.PanelFrame() end
+local function thanksFrame() return ns.PromptFrame and ns.PromptFrame() end
+
+-- ---------------------------------------------------------------------
+-- Why the list can't show (nil: it can)
+-- ---------------------------------------------------------------------
+-- open = true: an explicit "/merci". A saved "Merci is off" (the /merci off command, or the
+-- options switch) is then lifted: the player just asked for the window.
+function ns.OpenBlocker(open)
+  if not panelFrame() then return "the Merci window could not be built (see the log above)" end
+  if InCombatLockdown() then return "you are in combat: the game hides Merci's buttons in a fight, it comes back after" end
+  if not ns.CurrentBuff() then return nil end       -- a class with no buff: status instead
+  if open and ns.Get("enabled") == false then ns.Set("enabled", true); ns.Log("/merci: Merci was switched off (saved); switched it on.") end
+  local on, why = ns.Gate()
+  if on then return nil end
+  if why == "quiet" then return "Quiet is on (/merci wake ends it)" end
+  if why == "friendly nameplates are off" then return nil end   -- the window shows a button to turn them on
+  return "Merci is " .. tostring(why)
+end
+
+-- ---------------------------------------------------------------------
+-- Force visible
+-- ---------------------------------------------------------------------
+-- ForceVisible(): an explicit open. Keeps Daylight UI's fade awake for a while (so a campfire
+-- or a fade mode can't keep the list at 0), and brings an Opacity of 0% back to 100%.
+function ns.ForceVisible()
+  local f = panelFrame()
+  if not f then return false end
+  local fixed = {}
+  forceUntil = ns.now() + ns.FORCE_VISIBLE_SECONDS
+  if ns.FadeWake then ns.FadeWake("panel", ns.FORCE_VISIBLE_SECONDS) end
+  if ns.Opacity and ns.Opacity("panel") < 0.05 then
+    ns.Set(ns.FADE_PATH.panel .. ".opacity", 1)
+    fixed[#fixed + 1] = "Opacity was 0%, set to 100%"
+  end
+  local a = num(f.GetAlpha and try(f.GetAlpha, f))          -- read before Merci touches it
+  if not ns.fadeJoined and f.SetAlpha and not InCombatLockdown() then f:SetAlpha(ns.Opacity and ns.Opacity("panel") or 1) end
+  if a and a < 0.05 and f.SetAlpha and not InCombatLockdown() then
+    f:SetAlpha(1)                                   -- something else left it invisible
+    fixed[#fixed + 1] = "alpha was " .. string.format("%.2f", a) .. ", set to 1"
+  end
+  return true, fixed
+end
+
+-- SavedValues(): the saved values that decide whether the list can show, for the log.
+function ns.SavedValues()
+  local function v(x) return tostring(x) end
+  local out = {
+    "hidden flag=" .. v(ns.db().hidden == true),
+    "enabled=" .. v(ns.Get("enabled")),
+    "opacity=" .. v(ns.Opacity and ns.Opacity("panel")),
+    "fade mode=" .. v(ns.Get(ns.FADE_PATH.panel .. ".mode")),
+    "scale setting=" .. v(ns.Get("panelScale")),
+  }
+  local camp = ns.CampfireState()
+  if camp then out[#out + 1] = "campfire=" .. camp end
+  return table.concat(out, ", ")
+end
+
+-- ---------------------------------------------------------------------
+-- /merci (no word): open or hide the list, and say what happened
+-- ---------------------------------------------------------------------
+local function say(text) ns.Print(text) end
+
+local function centerFrame(area, f, y)
+  if not f then return false end
+  if ns.moverPlaced and ns.moverPlaced[area] and ns.me and type(ns.me.ResetMover) == "function" then
+    try(ns.me.ResetMover, area)
+  end
+  if InCombatLockdown() then return false end
+  f:ClearAllPoints()
+  f:SetPoint("CENTER", UIParent, "CENTER", 0, y)
+  return true
+end
+
+-- CheckPosition(f): is the window's place on the screen? A saved spot can put it outside the
+-- screen (a different resolution, a mover). Returns true, or false and a reason.
+function ns.CheckPosition(f)
+  if not f then return false, "not built" end
+  local l = f.GetLeft and num(try(f.GetLeft, f))
+  local b = f.GetBottom and num(try(f.GetBottom, f))
+  local w = num(f.GetWidth and try(f.GetWidth, f))
+  local h = num(f.GetHeight and try(f.GetHeight, f))
+  local sw = UIParent and UIParent.GetWidth and num(try(UIParent.GetWidth, UIParent))
+  local sh = UIParent and UIParent.GetHeight and num(try(UIParent.GetHeight, UIParent))
+  if not (l and b and w and h and sw and sh) then return true end     -- can't tell: leave it
+  local r, t = l + w, b + h
+  if r < 20 or l > sw - 20 or t < 20 or b > sh - 20 then return false, "off the screen" end
+  return true
+end
+
+-- OpenFromCommand(): bare "/merci". It always OPENS the list (it never hides it: Merci cannot
+-- tell whether the window is really visible, e.g. when Daylight UI's fade has it at alpha 0).
+-- Hide it with its X or /merci hide.
+function ns.OpenFromCommand()
+  local f = panelFrame()
+  local before = ns.FrameState(f)
+  local savedBefore = ns.SavedValues()
+  if not ns.CurrentBuff() then
+    ns.Status()
+    ns.Log("/merci: no buff to offer on this class, status printed.")
+    return
+  end
+  local blocker = ns.OpenBlocker(true)      -- lifts a saved "Merci is off"
+  if blocker then
+    ns.Log("/merci: did not open: " .. blocker .. ". Window: " .. before .. " | saved before: " .. savedBefore)
+    say("Merci window not shown: " .. blocker .. ".")
+    return
+  end
+  local clearedHidden = ns.db().hidden == true
+  ns.db().hidden = false
+  local _, fixed = ns.ForceVisible()
+  fixed = fixed or {}
+  if clearedHidden then fixed[#fixed + 1] = "it was hidden (saved); shown again" end
+  local posOk, posWhy = ns.CheckPosition(f)
+  if not posOk and not InCombatLockdown() then
+    centerFrame("panel", f, 0)
+    ns.db().pos.panel = nil
+    fixed[#fixed + 1] = "position was " .. tostring(posWhy) .. "; centered"
+  end
+  ns.RefreshPanel(true)
+  local after = ns.FrameState(panelFrame())
+  local note = (#fixed > 0) and (" (" .. table.concat(fixed, "; ") .. ")") or ""
+  local camp = ns.CampfireState()
+  if camp and camp ~= "idle" then note = note .. " [Daylight UI campfire: " .. camp .. "]" end
+  ns.Log("/merci: opened the Merci window" .. note .. ". Before: " .. before .. " | after: " .. after .. " | saved before: " .. savedBefore)
+  local pf = panelFrame()
+  local a2 = num(pf and pf.GetAlpha and try(pf.GetAlpha, pf))
+  local shown2 = pf and ns.plainBool(try(pf.IsShown, pf))
+  if not shown2 or (a2 and a2 < 0.05) then
+    say("Merci tried to open its window but it is still not visible (" .. after .. "). Try /merci reset.")
+  else
+    say("Merci window opened" .. note .. ". (/merci hide hides it.)")
+  end
+end
+
+-- HideFromCommand(): "/merci hide".
+function ns.HideFromCommand()
+  local before = ns.FrameState(panelFrame())
+  ns.SetShown(false)
+  ns.Log("/merci hide: hid the Merci window. Before: " .. before)
+  say("Merci window hidden. /merci shows it again.")
+end
+
+-- ---------------------------------------------------------------------
+-- /merci reset
+-- ---------------------------------------------------------------------
+function ns.ResetWindows()
+  if InCombatLockdown() then
+    ns.Log("/merci reset: not done, you are in combat.")
+    say("can't reset the windows in combat.")
+    return false
+  end
+  local before = ns.FrameState(panelFrame())
+  -- scale and alpha settings back to 100%
+  for _, area in ipairs({ "panel", "thanks" }) do
+    ns.Set(area .. "Scale", 1)
+    ns.Set(ns.FADE_PATH[area] .. ".opacity", 1)
+  end
+  if ns.ApplyLook then ns.ApplyLook(nil, true, true) end
+  centerFrame("panel", panelFrame(), 0)
+  centerFrame("thanks", thanksFrame(), 200)
+  ns.db().pos.panel = nil; ns.db().pos.thanks = nil; ns.db().posOwn = nil
+  ns.db().hidden = false
+  if ns.Get("enabled") == false then ns.Set("enabled", true) end
+  for _, area in ipairs({ "panel", "thanks" }) do
+    local mode = ns.Get(ns.FADE_PATH[area] .. ".mode")
+    if mode ~= nil and mode ~= "never" then ns.Set(ns.FADE_PATH[area] .. ".mode", "never") end
+  end
+  local pf, tf = panelFrame(), thanksFrame()
+  if pf and pf.SetScale then pf:SetScale(1) end
+  if tf and tf.SetScale then tf:SetScale(1) end
+  ns.ForceVisible()
+  if pf and pf.SetAlpha then pf:SetAlpha(1) end
+  if tf and tf.SetAlpha then tf:SetAlpha(1) end
+  ns.RefreshPanel(true)
+  ns.Log("/merci reset: windows centered, scale and opacity 100%. Before: " .. before .. " | after: " .. ns.FrameState(panelFrame()))
+  say("windows reset: centered, scale and opacity 100%.")
+  return true
+end

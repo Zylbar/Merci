@@ -21,4 +21,5 @@ Thanks.lua
 Fade.lua
 Editors.lua
 Options.lua
+Open.lua
 Commands.lua

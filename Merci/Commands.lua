@@ -3,7 +3,7 @@ local _, ns = ...
 if ns.off then return end
 
 local HELP = {
-  "/merci  - show or hide the Merci window (on a class with no buff: print the status)",
+  "/merci  - open the Merci window (always written to the log; on a class with no buff: print the status). /merci hide hides it",
   "/merci status  - what Merci is doing (buff list, thanks mode, chosen sets)",
   "/merci options  - open Merci's options",
   "/merci log  - the session log (who buffed you, whom you buffed)",
@@ -12,6 +12,7 @@ local HELP = {
   "/merci debug  - extra details in the log, on/off",
   "/merci thanks  - show the thanks prompt again (if any are waiting)",
   "/merci why  - for each visible nameplate: name, level, and why it is listed or skipped",
+  "/merci reset  - if /merci shows nothing: center both windows, scale and opacity 100%, and clear a saved hidden or off state",
 }
 
 -- Status(): a few lines that say what Merci is doing, always printed for "/merci" on a class
@@ -36,14 +37,18 @@ function ns.Status()
   return lines
 end
 
-function ns.Command(rest)
+local function run(rest)
   rest = (rest or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
   local word, arg = rest:match("^(%S*)%s*(.*)$")
   if word == "" then
     -- v0.4.1: on a class with no buff to give the list window can never show, so "/merci"
     -- used to look like it did nothing. Print the status instead (and toggle the window
     -- only when there is a list to show).
-    if ns.CurrentBuff() then ns.TogglePanel() else ns.Status() end
+    -- v0.6.2: always says what happened (Open.lua), and a window that is "shown" but
+    -- invisible (faded to 0, saved hidden flag) is opened rather than toggled off.
+    ns.OpenFromCommand()
+  elseif word == "reset" then ns.ResetWindows()
+  elseif word == "hide" then ns.HideFromCommand()
   elseif word == "status" then ns.Status()
   elseif word == "options" or word == "config" or word == "opt" then ns.OpenOptions()
   elseif word == "log" then ns.ToggleLog()
@@ -55,6 +60,16 @@ function ns.Command(rest)
   elseif word == "thanks" then if ns.ShowPrompt then ns.ShowPrompt() end
   elseif word == "why" then ns.WhyReport()
   else for _, line in ipairs(HELP) do ns.Print(line) end end
+end
+
+-- Every command runs guarded (v0.6.2): an error is written to the log and said in chat,
+-- never swallowed.
+function ns.Command(rest)
+  local ok, err = pcall(run, rest)
+  if not ok then
+    ns.Log("/merci " .. tostring(rest or "") .. ": error: " .. tostring(err))
+    ns.Print("the command failed: " .. tostring(err) .. " (written to the log, /merci log)")
+  end
 end
 
 SLASH_MERCI1 = "/merci"
