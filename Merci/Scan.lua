@@ -384,6 +384,28 @@ function ns.FindUnit(c)
     local u = "nameplate" .. i
     if isTrue(try(UnitExists, u)) and ns.PlateFull(u) == c.full then return u end
   end
+  -- v0.6.4: a friendly player you have targeted, moused over, or who is in your group can be
+  -- cast on by name (/targetexact) even when no nameplate is showing for them (nameplates can
+  -- be hidden for group members, fade, or lag a moment after the window opens). Those units
+  -- count as "nearby" too, so the first click on a row is not refused falsely.
+  for _, u in ipairs(ns.EXTRA_UNITS) do
+    if isTrue(try(UnitExists, u)) then
+      if (c.guid and plainStr(try(UnitGUID, u)) == c.guid) or ns.UnitFull(u) == c.full then return u end
+    end
+  end
+end
+
+ns.EXTRA_UNITS = { "target", "mouseover", "focus", "party1", "party2", "party3", "party4" }
+for i = 1, 40 do ns.EXTRA_UNITS[#ns.EXTRA_UNITS + 1] = "raid" .. i end
+
+-- UnitFull(u): the full name Merci uses for this unit (the remembered or GUID name, else
+-- UnitName), or nil.
+function ns.UnitFull(u)
+  local guid = plainStr(try(UnitGUID, u))
+  if guid and fullByGuid[guid] then return fullByGuid[guid] end
+  local g = ns.GuidFull(guid)
+  if g then return g end
+  return plainStr(try(UnitName, u))
 end
 
 -- ---------------------------------------------------------------------
@@ -690,6 +712,7 @@ ns.WORLD_EFFECT_SPELLS = { [1229739] = true, [1289723] = true, [1229741] = true 
 ns.WORLD_EFFECT_NAMES = {
   ["resting"] = true, ["well-rested"] = true, ["well rested"] = true, ["camp benefits"] = true,
   ["welcoming campfire"] = true, ["campfire nearby"] = true,
+  ["honorless target"] = true,
 }
 function ns.IsWorldEffect(spellId, name)
   if spellId and ns.WORLD_EFFECT_SPELLS[spellId] then return true end

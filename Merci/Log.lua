@@ -67,9 +67,21 @@ local function build()
   win = f
 end
 
+-- LogText(): the text the /merci log window shows (debug lines left out when Debug log is off).
+function ns.LogText()
+  local lines = ns.db().log
+  if not (ns.Get and ns.Get("debug")) then
+    lines = {}
+    for _, l in ipairs(ns.db().log) do
+      if not l:find("%[debug%]") then lines[#lines + 1] = l end
+    end
+  end
+  return table.concat(lines, "\n")
+end
+
 function ns.RefreshLog()
   if not edit then return end
-  edit:SetText(table.concat(ns.db().log, "\n"))
+  edit:SetText(ns.LogText())
   local h, view = edit:GetHeight() or 0, scroll:GetHeight() or 0
   scroll:SetVerticalScroll(math.max(0, h - view))
 end

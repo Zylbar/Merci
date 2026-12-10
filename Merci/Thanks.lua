@@ -536,14 +536,19 @@ local function collect(g, buff)
   end)
 end
 
--- AuraWhy(...): one log line per refused aura, but each distinct reason at most once a
--- minute, so a busy city doesn't fill the log. It is what tells us WHY no thanks went out.
-local lastWhy, lastWhyAt = {}, {}
+-- AuraWhy(...): one log line per refused aura. v0.6.4: these "why no thanks" notes are
+-- DEBUG-ONLY (the "Debug log" option), and each distinct reason is written at most once per
+-- zone or session: a busy dungeon used to write "Blood Pact: lasts under 2 minutes" and
+-- "your buffs can't be listed right now" about every minute for the whole run. The reasons
+-- that matter to the player (a thanks sent, a cooldown, the ignore list...) are logged
+-- normally elsewhere.
+local whySeen = {}
+function ns.ResetAuraWhy() wipe(whySeen) end
 local function auraWhy(key, ...)
-  local t = ns.now()
-  if lastWhy[key] and t - lastWhyAt[key] < 60 then return end
-  lastWhy[key], lastWhyAt[key] = true, t
-  ns.Log("Buff on you not thanked:", ...)
+  if not (ns.Get and ns.Get("debug")) then return end
+  if whySeen[key] then return end
+  whySeen[key] = true
+  ns.Debug("Buff on you not thanked:", ...)
 end
 
 -- ---------------------------------------------------------------------
@@ -677,7 +682,7 @@ local function processAura(raw)
   end
   -- v0.6.4: a short effect is logged only with Debug log on (it used to be a normal log line).
   if dur and dur < 120 then
-    return ns.Debug("Buff on you not thanked:", buff .. ": lasts under 2 minutes (a short effect, not a buff to thank for).")
+    return auraWhy("short" .. buff, buff .. ": lasts under 2 minutes (a short effect, not a buff to thank for).")
   end
   -- dur nil / unknown (secret): still thank; the caster decides.
   local g = src and giverFrom(src) or nil
@@ -1251,3 +1256,6 @@ function ns.AlwaysAutoFromPrompt()
   ns.Print("thanks approval is off: later thanks are sent automatically. To get the approval box back, set 'Mode' to 'Approved (I click Send)' on the Thanks page in the options (/merci options).")
   ns.Log("Always send automatically: thanks mode set to automatic.")
 end
+
+-- v0.6.4: a zone change starts the "why no thanks" notes again (once per zone or session).
+ns.On("ZONE_CHANGED_NEW_AREA", function() ns.ResetAuraWhy() end)
