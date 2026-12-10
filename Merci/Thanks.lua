@@ -942,6 +942,8 @@ end
 -- ShowInner / HideInner: the visible part of the prompt.
 local function showInner()
   if not P.inner then return end
+  -- v0.6.3: a thanks appearing is "something changed" for the thanks window's fade
+  if ns.FadeWake and not P.inner:IsShown() then ns.FadeWake("thanks", ns.WAKE_SECONDS + 1) end
   P.inner:Show()
   if prompt.EnableKeyboard then prompt:EnableKeyboard(true) end
 end
@@ -964,6 +966,7 @@ function ns.RefreshPrompt()
   P.sub:SetText(buffText(it) .. (g.level and ("  ·  level " .. g.level) or "") .. more)
   if not P.lines or P.item ~= it then
     P.item = it; choose(it)
+    if ns.FadeWake then ns.FadeWake("thanks", ns.WAKE_SECONDS + 1) end   -- the next thanks in the box
 
   elseif it.dirty and P.lineAt == 1 and P.index and P.list[P.index] then
     P.lines = ns.Lines(P.list[P.index].t, g, buffText(it))   -- same template, more buffs
@@ -1017,6 +1020,7 @@ function ns.PreviewPrompt()
   local b = ns.CurrentBuff()
   table.insert(queue, { key = "preview", giver = g, buffs = { b and b.name or "Arcane Intellect" }, t = ns.now(),
     channel = ns.Get("channel"), preview = true })
+  if ns.FadeWake then ns.FadeWake("thanks", 9) end       -- the sample is seen, even if its fade would hide it
   ns.ShowPrompt()
   return true
 end

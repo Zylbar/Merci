@@ -1,9 +1,11 @@
 -- Merci, Fade.lua (v0.6.0, the "1.1" fade): the buff list fades like the rest of Daylight UI.
 --
--- The thanks prompt (later in v0.6.0): it is only on screen while a thanks waits, and that
--- thanks has its own Timeout (Thanks.lua), after which it goes. So the prompt does not join
--- Daylight UI's fade: it would either fade a waiting thanks or have nothing to fade. It only
--- has an Opacity slider, applied here by Merci.
+-- The thanks window (v0.6.3): it joins the fade too, as the area "thanks", so its Look & Feel
+-- box has the same Opacity / Visible / Faded opacity / Show on mouseover rows as the buff
+-- window. Its "something changes" is a NEW THANKS appearing in the box (ns.FadeWake("thanks")).
+-- The window is only on screen while a thanks waits, and the thanks has its own Timeout
+-- (Thanks.lua) which keeps counting while the window is faded. The default (Always) changes
+-- nothing. Without Daylight UI's fade the window only has Opacity, applied by Merci.
 --
 -- With Daylight UI (its API has me.RegisterFade): the buff list joins Daylight UI's own fade
 -- engine as the area "panel", with its choices saved in Merci's settings at
@@ -30,8 +32,9 @@ if ns.off then return end
 
 ns.FADE_PATH = { panel = "fadePanel", thanks = "fadeThanks" }
 ns.WAKE_SECONDS = 1
-local wakeUntil = { panel = 0 }
-ns.fadeJoined = false
+local wakeUntil = { panel = 0, thanks = 0 }
+ns.fadeJoined = false           -- the buff window is in Daylight UI's fade
+ns.fadeJoinedThanks = false     -- v0.6.3: the thanks window too
 
 -- FadeWake(area): something in that window changed; show it for a moment.
 function ns.FadeWake(area, seconds)
@@ -49,7 +52,7 @@ local function frameOf(area)
 end
 
 -- The frames list handed to Daylight UI: one reused table.
-local lists = { panel = {} }
+local lists = { panel = {}, thanks = {} }
 local function framesFn(area)
   return function()
     local list = lists[area]
@@ -65,11 +68,15 @@ function ns.JoinFade()
   local okPanel = ns.try(ns.me.RegisterFade, { key = "panel", scope = ns.NAME, path = ns.FADE_PATH.panel,
     frames = framesFn("panel"), wake = function() return ns.PanelWake and ns.PanelWake() or ns.FadeAwake("panel") end }) == true
   ns.fadeJoined = okPanel
+  if ns.fadeJoined then
+    ns.fadeJoinedThanks = ns.try(ns.me.RegisterFade, { key = "thanks", scope = ns.NAME, path = ns.FADE_PATH.thanks,
+      frames = framesFn("thanks"), wake = function() return ns.FadeAwake("thanks") end }) == true
+  end
   if ns.fadeJoined and type(ns.me.HushWithCampfire) == "function" then
     ns.try(ns.me.HushWithCampfire, true)          -- away with the campfire, like DUI's own frames
   end
-  ns.Debug("Daylight UI fade:", ns.fadeJoined and "joined" or "not available")
-  if not ns.fadeJoined then ns.ApplyOpacity() end
+  ns.Debug("Daylight UI fade:", ns.fadeJoined and "joined" or "not available", "thanks:", ns.fadeJoinedThanks and "joined" or "no")
+  if not ns.fadeJoined or not ns.fadeJoinedThanks then ns.ApplyOpacity() end
   return ns.fadeJoined
 end
 
@@ -80,15 +87,15 @@ function ns.Opacity(area)
   return math.max(0, math.min(1, v))
 end
 
--- ApplyPromptOpacity(): the prompt isn't in Daylight UI's fade, so Merci always sets its alpha
+-- ApplyPromptOpacity(): without Daylight UI's fade for the thanks window, Merci sets its alpha
 -- to its Opacity (the outer window: its inside follows it).
 function ns.ApplyPromptOpacity()
+  if ns.fadeJoinedThanks then return end
   local f = frameOf("thanks")
   if f and f.SetAlpha then f:SetAlpha(ns.Opacity("thanks")) end
 end
 
--- ApplyOpacity(): the prompt's always; the buff list's only when Daylight UI's fade doesn't
--- own its alpha.
+-- ApplyOpacity(): each window's only when Daylight UI's fade doesn't own its alpha.
 function ns.ApplyOpacity()
   ns.ApplyPromptOpacity()
   if ns.fadeJoined then return end
@@ -106,8 +113,8 @@ ns.FADE_MODE_ORDER = { "never", "ooc", "combat", "always", "float" }
 
 function ns.FadeItems(area, extraOff)
   local prefix = ns.FADE_PATH[area] .. "."
-  local what = area == "panel" and "the Merci window" or "the thanks prompt"
-  local change = "someone new appears in the list, or a thanks was sent automatically"
+  local what = area == "panel" and "the buff window" or "the thanks window"
+  local change = area == "panel" and "someone new appears in the list, or a thanks was sent automatically" or "a new thanks appears"
   local function pageOff(get) return extraOff ~= nil and extraOff(get) == true end
   local function off(get) return pageOff(get) or (get(prefix .. "mode") or "never") == "never" end
   local items = {
@@ -115,11 +122,11 @@ function ns.FadeItems(area, extraOff)
       desc = "How solid " .. what .. " is while shown, whatever the fade does. At 0 it never shows, even under the mouse.",
       disabled = pageOff },
   }
-  if area ~= "panel" or not ns.CanFade() then return items end
+  if not ns.CanFade() then return items end
   local more = {
     { type = "dropdown", key = prefix .. "mode", label = "Visible", values = ns.FADE_MODES, order = ns.FADE_MODE_ORDER,
       fallback = "never", fadeOnly = true, disabled = pageOff,
-      desc = "Fade out of combat: fades a while after a fight. Fade in combat: fades a while into a fight (Merci hides in a fight anyway, so this works like Always). Fade until mouseover: stays faded until your mouse is over it. Only when something changes: gone until your mouse is over it or " .. change .. ". In a fight Merci is always hidden, because the game protects its buttons." },
+      desc = "Fade out of combat: fades a while after a fight. Fade in combat: fades a while into a fight (Merci hides in a fight anyway, so this works like Always). Fade until mouseover: stays faded until your mouse is over it. Only when something changes: gone until your mouse is over it or " .. change .. ". In a fight Merci is always hidden, because the game protects its buttons." .. (area == "thanks" and " A thanks keeps counting down its Timeout while the window is faded." or "") },
     { type = "slider", key = prefix .. "alpha", label = "Faded opacity", min = 0, max = 0.9, step = 0.05, unit = "%",
       fadeOnly = true, disabled = off, desc = "How far it fades. At 0 it disappears fully. Never more than Opacity." },
     { type = "toggle", key = prefix .. "mouseover", label = "Show on mouseover", fadeOnly = true, disabled = off,

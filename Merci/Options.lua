@@ -80,6 +80,11 @@ end
 local function notThanking(get) return not get("thanks") end
 
 ns.OPTIONS = { pages = {
+  -- v0.6.3: Look & Feel is the first page, then Buffing, then Thanks (the order the pages show
+  -- in Daylight UI's Plugins > Merci rail and on the game's AddOns options page). Two group boxes
+  -- side by side, one per window (Look.lua).
+  { id = "look", label = "Look & Feel", desc = "How the buff window and the thanks window look and behave: style, opacity and fade, text, size and position, side by side.",
+    groups = ns.LookGroups() },
   { id = "buffing", label = "Buffing", desc = "Offer your buff to the strangers you pass. Click a name in the Merci window to buff.",
     groups = {
       { label = "General", items = {
@@ -152,10 +157,6 @@ ns.OPTIONS = { pages = {
       } },
       { label = "Never thank these classes", items = classToggles("dntClass", "Never send thanks to") },
     } },
-  -- v0.6.2: how the two windows look. Cards in two tabs (Merci window, Thanks window); Daylight UI
-  -- adds the tab row, the Reset page button and the two-column cards by itself.
-  { id = "look", label = "Look", desc = "Size, text, background and border of the Merci window and the thanks window, the way Daylight UI's own windows have them.",
-    groups = ns.LookGroups() },
 } }
 
 -- What happens when a setting changes (from DUI or the fallback page).
@@ -166,7 +167,7 @@ function ns.OnSettingChanged(path)
   if ns.ApplyOpacity and type(path) == "string" and path:match("^fade") then ns.ApplyOpacity() end
   -- v0.6.0: the Timeout slider changed: the thanks on show gets a fresh countdown.
   if path == "promptTimeout" and ns.TimeoutChanged then ns.TimeoutChanged() end
-  -- v0.6.2: the Look page (scale, text, background, border, grow, flip, max shown).
+  -- v0.6.2: the Look & Feel page (scale, text, background, border, grow, flip, max shown).
   if ns.LookSettingChanged then ns.LookSettingChanged(path) end
 end
 

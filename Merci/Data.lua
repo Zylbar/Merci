@@ -430,7 +430,8 @@ ns.DEFAULTS = {
   -- Without Daylight UI only `opacity` is used.
   fadePanel  = { opacity = 1, mode = "never", alpha = 0, mouseover = true, target = false, targetEnemy = false, delay = 4.5 },
   fadeThanks = { opacity = 1, mode = "never", alpha = 0, mouseover = true, target = false, targetEnemy = false, delay = 4.5 },
-  -- v0.6.2: the Look page. panel* = the buff list, thanks* = the thanks window.
+  -- v0.6.3: the Look & Feel page. panel* = the buff window, thanks* = the thanks window; each
+  -- has its OWN look settings (Daylight UI's fade choices are fadePanel / fadeThanks above).
   panelScale = 1,            -- 0.5..2
   panelGrow = "down",        -- "down": first person at the top | "up": first person at the bottom
   panelFlip = false,         -- mirror the rows left/right
@@ -439,7 +440,8 @@ ns.DEFAULTS = {
   panelNameColor = "class",  -- "class" | "white"
   panelBg = true,            -- background on / off
   panelBgAlpha = 0.9,        -- background opacity (used without Daylight UI's look settings)
-  panelLook = PANEL_LOOK,    -- Daylight UI's look table (nil without it)
+  panelLook = PANEL_LOOK,    -- Daylight UI's look table (nil without it); .global = "Use Daylight UI global style"
+  panelTargetShow = false,   -- v0.6.3: "Show with friendly target" (Panel.lua). Off = the list as before.
   thanksScale = 1,
   thanksFont = "general",
   thanksTextSize = 13,
@@ -447,15 +449,16 @@ ns.DEFAULTS = {
   thanksBg = true,
   thanksBgAlpha = 0.9,
   thanksLook = THANKS_LOOK,
-  -- v0.6.2 (later): the shared look of BOTH windows (Look page, General tab). The panel* and
-  -- thanks* look values above are the earlier per-window ones; they are copied here once.
+  -- v0.6.2 had one look for both windows (the values below). They are no longer used; v0.6.3
+  -- copies them into the per-window settings once (Look.lua, MigrateLook) and then ignores them.
   lookFont = "general",
   lookTextSize = 13,
   lookNameColor = "class",
   lookBg = true,
   lookBgAlpha = 0.9,
   lookStyle = lookDefaults(),
-  lookShared = false,        -- the old per-window look values have been copied
+  lookShared = false,        -- 0.6.2: the first per-window values were copied into the shared ones
+  lookSplit = false,         -- 0.6.3: the shared values were copied back into the per-window ones
 }
 
 -- Spell ids that are only noise at login (proven Dec 8): never logged.

@@ -1,15 +1,18 @@
--- Merci, Look.lua (v0.6.2): the Look page. Text, size, background and border for the buff list
--- ("panel") and the thanks window ("thanks"), in the style of Daylight UI's own pages.
+-- Merci, Look.lua (v0.6.2, reworked in v0.6.3): the "Look & Feel" page. Look and behavior of the
+-- buff window ("panel") and the thanks window ("thanks"), each in its own group box, side by
+-- side, with the same rows and its OWN independent settings (v0.6.3; in 0.6.2 the text and
+-- background were shared, on a General tab).
 --
 -- With Daylight UI the page is built from DUI's own row types, so it looks like its pages:
--- cards in columns, tabs along the top (one per window), a Reset page button, pill switches and
--- gradient sliders, and the font list is DUI's (API.FontRow). The background and border rows are
--- the ones DUI's own windows use (Options.LookRows: Use Daylight UI global style, border,
--- border glow, background opacity...). Those helpers are Daylight UI internals, not the
--- promised plugin API, so each use is guarded: when one is missing Merci falls back to plain
--- rows (a Background switch and a Background opacity slider) and the page still works.
+-- cards in columns, a Reset page button, pill switches and gradient sliders, and the font list
+-- is DUI's (API.FontRow). "Use Daylight UI global style" is the row DUI's own windows use
+-- (Options.LookRows); on, the window wears DUI's border, glow, background, font and text size,
+-- so the Font, Text size, Name color and Background rows are greyed out and ignored; off, they
+-- are Merci's own. Those helpers are Daylight UI internals, not the promised plugin API, so each
+-- use is guarded: when one is missing Merci falls back to plain rows (no global-style switch;
+-- a Background switch and a Background opacity slider) and the page still works.
 -- Without Daylight UI: the same rows on Merci's own Blizzard Settings page, minus the font
--- list, the border rows and the border glow (they need Daylight UI).
+-- list, the global style switch and the fade rows (they need Daylight UI).
 local _, ns = ...
 if ns.off then return end
 local try = ns.try
@@ -59,9 +62,17 @@ local function probe(role)
   return file, size, type(flags) == "string" and flags or ""
 end
 
+-- StyleOn(area): the window wears Daylight UI's global style (v0.6.3). Then Daylight UI decides
+-- its font, text size, background and border, and Merci's own Font / Text size / Name color /
+-- Background rows are greyed out and not used. Never true without Daylight UI's look helpers.
+function ns.StyleOn(area)
+  return ns.HAS_LOOK == true and ns.Get(area .. "Look.global") == true
+end
+
 -- FontFileFor(area, fallback): the font file the area's Font row picked, else fallback.
 function ns.FontFileFor(area, fallback)
-  local key = ns.Get("lookFont")            -- v0.6.2: one font for both windows (General tab)
+  if ns.StyleOn(area) then return fallback end
+  local key = ns.Get(area .. "Font")
   if type(key) == "string" and key ~= "general" and ns.API and type(ns.API.FontFile) == "function" then
     local f = try(ns.API.FontFile, key)
     if type(f) == "string" and f ~= "" then return f end
@@ -70,7 +81,7 @@ function ns.FontFileFor(area, fallback)
 end
 
 function ns.ApplyText(area)
-  local delta = clamp(ns.Get("lookTextSize"), 8, 20, BASE_SIZE) - BASE_SIZE
+  local delta = ns.StyleOn(area) and 0 or (clamp(ns.Get(area .. "TextSize"), 8, 20, BASE_SIZE) - BASE_SIZE)
   for _, e in ipairs(texts[area] or {}) do
     local file, size, flags = probe(e.role)
     pcall(e.fs.SetFont, e.fs, ns.FontFileFor(area, file), math.max(6, size + delta), flags)
@@ -79,7 +90,7 @@ end
 
 -- NameColor(area, class): r, g, b for a player's name: class color or white.
 function ns.NameColor(area, class)
-  if ns.Get("lookNameColor") == "white" then return 1, 1, 1 end
+  if not ns.StyleOn(area) and ns.Get(area .. "NameColor") == "white" then return 1, 1, 1 end
   return ns.ClassColor(class)
 end
 
@@ -90,9 +101,9 @@ end
 function ns.SkinOptions(area, base)
   local o = {}
   for k, v in pairs(base or {}) do o[k] = v end
-  if ns.HAS_LOOK then o.look = { ns.NAME, "lookStyle" } end     -- one shared look for both windows
-  if ns.Get("lookBg") == false then o.noBackground = true; o.noBevel = true end
-  o.bgAlpha = clamp(ns.Get("lookBgAlpha"), 0, 1, 0.9)           -- the plain backdrop's opacity
+  if ns.HAS_LOOK then o.look = { ns.NAME, area .. "Look" } end   -- the window's own look table
+  if not ns.StyleOn(area) and ns.Get(area .. "Bg") == false then o.noBackground = true; o.noBevel = true end
+  o.bgAlpha = clamp(ns.Get(area .. "BgAlpha"), 0, 1, 0.9)       -- the plain backdrop's opacity
   return o
 end
 
@@ -151,14 +162,10 @@ function ns.ApplyLook(area, force, noRefresh)
 end
 
 -- LookAreaOf(path): which window a changed setting belongs to (nil: none).
-local SUFFIX = { "Scale", "Grow", "Flip" }
-local SHARED = { "lookFont", "lookTextSize", "lookNameColor", "lookBgAlpha", "lookBg", "lookStyle" }
+local SUFFIX = { "Scale", "Grow", "Flip", "Font", "TextSize", "NameColor", "BgAlpha", "Bg", "Look", "TargetShow" }
 function ns.LookAreaOf(path)
   if type(path) ~= "string" then return nil end
   if path == "listSize" then return "panel" end
-  for _, key in ipairs(SHARED) do
-    if path == key or path:sub(1, #key + 1) == key .. "." then return "both" end
-  end
   for _, a in ipairs(AREAS) do
     for _, suf in ipairs(SUFFIX) do
       local key = a .. suf
@@ -171,7 +178,8 @@ end
 function ns.LookSettingChanged(path)
   local area, suffix = ns.LookAreaOf(path)
   if not area then return end
-  ns.ApplyLook(area ~= "both" and area or nil, suffix == "Scale")
+  ns.ApplyLook(area, suffix == "Scale")
+  if suffix == "TargetShow" and ns.TargetChanged then ns.TargetChanged() end   -- v0.6.3: switched on / off
 end
 
 ns.On("PLAYER_ENTERING_WORLD", function() ns.ApplyLook() end)
@@ -184,86 +192,114 @@ function ns.LookStyleChanged()
 end
 
 -- ---------------------------------------------------------------------
--- The page: three tabs. General = the shared look of both windows; Buff list and Thanks
--- window = what is different about each.
+-- The page: two group boxes side by side, one per window. No tabs: Daylight UI puts two
+-- cards next to each other when the page is wide enough (one under the other when not).
 -- ---------------------------------------------------------------------
-function ns.LookGroups()
-  local groups = {}
+local function windowBox(area)
+  local isPanel = area == "panel"
+  local who = isPanel and "buff window" or "thanks window"
   local hasFontRow = ns.API and type(ns.API.FontRow) == "function"
   local lookRows = ns.DUI and ns.DUI.Options and ns.DUI.Options.LookRows
-  local function card(tab, label, desc, items) groups[#groups + 1] = { label = label, tab = tab, desc = desc, items = items } end
+  local function styled(get) return ns.HAS_LOOK == true and get(area .. "Look.global") == true end
+  local items = {}
+  local function add(it) items[#items + 1] = it; return it end
 
-  -- General
-  local text = {}
-  if hasFontRow then
-    local row = ns.try(ns.API.FontRow, "lookFont", "Font", "The font of the text in both Merci windows. General uses the font on Daylight UI's General > Appearance.")
-    if type(row) == "table" then row.duiOnly = true; text[#text + 1] = row end
-  end
-  text[#text + 1] = { type = "slider", key = "lookTextSize", label = "Text size", min = 8, max = 20, step = 1, unit = "px",
-    desc = "The size of the main text in both windows. The smaller and larger texts move with it." }
-  text[#text + 1] = { type = "dropdown", key = "lookNameColor", label = "Name color",
-    values = { class = "Class color", white = "White" }, order = { "class", "white" },
-    desc = "Player names in both windows in the player's class color, or in white." }
-  card("General", "Text", "Used by both the buff list and the thanks window.", text)
-
-  local back = {
-    { type = "toggle", key = "lookBg", label = "Background",
-      desc = "The dark background behind both windows. Off leaves just the text and buttons." },
-  }
-  local rows
+  -- 1. Use Daylight UI global style (also brings DUI's border and glow)
+  local alphaRow
   if ns.HAS_LOOK and type(lookRows) == "function" then
-    local ok, r = pcall(lookRows, "lookStyle", nil)
-    if ok and type(r) == "table" then rows = r end
+    local ok, rows = pcall(lookRows, area .. "Look", nil)
+    if ok and type(rows) == "table" then
+      for _, row in ipairs(rows) do
+        if row.key == area .. "Look.global" then
+          row.duiOnly = true
+          row.desc = "On: the " .. who .. " wears Daylight UI's global style, with its border, glow, background, font and text size. Off: it has its own font, text size, name color and background (the rows below)."
+          add(row)
+        elseif row.key == area .. "Look.windowAlpha" then alphaRow = row end
+      end
+    end
   end
-  if rows then
-    for _, row in ipairs(rows) do row.duiOnly = true; back[#back + 1] = row end
-  else
-    ns.HAS_LOOK = false
-    back[#back + 1] = { type = "slider", key = "lookBgAlpha", label = "Background opacity", min = 0, max = 1, step = 0.05, unit = "%",
-      desc = "How solid the background is.", disabled = function(get) return get("lookBg") == false end }
-  end
-  card("General", "Background and border", "Used by both the buff list and the thanks window.", back)
+  if not (alphaRow or #items > 0) then ns.HAS_LOOK = false end
 
-  -- Buff list
-  card("Buff list", "Buff list", "The list of nearby players you can buff.", {
-    { type = "button", label = "Preview", text = "Show a sample",
-      func = function() ns.PreviewPanel() end,
-      desc = "Shows sample people in the buff list for a few seconds, so you can see your changes. Nothing in it can be clicked to cast." },
-  })
-  card("Buff list", "Size", nil, {
-    { type = "slider", key = "panelScale", label = "Scale", min = 0.5, max = 2, step = 0.05, unit = "x",
-      desc = "How big the buff list is. With Daylight UI this is the same size its mover's mouse wheel sets in unlock mode." },
-    { type = "slider", key = "listSize", label = "Max shown", min = 1, max = 5, step = 1,
-      desc = "How many nearby players the buff list shows at most." },
-    { type = "dropdown", key = "panelGrow", label = "Grow direction",
+  -- 2-5. Opacity, Visible, Faded opacity, Show on mouseover (Daylight UI's fade rows), then
+  -- the buff window's "Show with friendly target"; Delay last.
+  local fade = ns.FadeItems(area)
+  local delay
+  for _, row in ipairs(fade) do
+    if row.key and row.key:match("%.delay$") then delay = row else add(row) end
+  end
+  if isPanel then
+    add({ type = "toggle", key = "panelTargetShow", label = "Show with friendly target",
+      desc = "Off (the default): the buff window shows the people nearby, as before. On: it opens when you target a friendly player you could buff (same rules as the list: missing your buff, in range), with that player on the top row and the other people nearby below. It closes when you buff them, drop the target, or target someone who can't be buffed. /merci hide keeps it closed; /merci opens it for a while." })
+  end
+  if delay then add(delay) end
+
+  -- 6. Font, Text size, Name color, Background: grey while the global style is on
+  if hasFontRow then
+    local row = ns.try(ns.API.FontRow, area .. "Font", "Font", "The font of the text in the " .. who .. ".")
+    if type(row) == "table" then row.duiOnly = true; row.disabled = styled; add(row) end
+  end
+  add({ type = "slider", key = area .. "TextSize", label = "Text size", min = 8, max = 20, step = 1, unit = "px", disabled = styled,
+    desc = "The size of the main text in the " .. who .. ". The smaller and larger texts move with it. Greyed out while Daylight UI's global style is on." })
+  add({ type = "dropdown", key = area .. "NameColor", label = "Name color", disabled = styled,
+    values = { class = "Class color", white = "White" }, order = { "class", "white" },
+    desc = "Player names in the player's class color, or in white. Greyed out while Daylight UI's global style is on." })
+  add({ type = "toggle", key = area .. "Bg", label = "Background", disabled = styled,
+    desc = "The dark background behind the " .. who .. ". Off leaves just the text and buttons. Greyed out while Daylight UI's global style is on." })
+  if ns.HAS_LOOK and alphaRow then
+    alphaRow.duiOnly = true
+    add(alphaRow)
+  elseif not ns.HAS_LOOK then
+    add({ type = "slider", key = area .. "BgAlpha", label = "Background opacity", min = 0, max = 1, step = 0.05, unit = "%",
+      desc = "How solid the background is.", disabled = function(get) return get(area .. "Bg") == false end })
+  end
+
+  -- 7. Scale, Preview, Reset position
+  add({ type = "slider", key = area .. "Scale", label = "Scale", min = 0.5, max = 2, step = 0.05, unit = "x",
+    desc = "How big the " .. who .. " is. With Daylight UI this is the same size its mover's mouse wheel sets in unlock mode." })
+  add({ type = "button", label = "Preview", text = "Show a sample",
+    func = function() if isPanel then ns.PreviewPanel() else ns.PreviewPrompt() end end,
+    desc = isPanel and "Shows sample people in the buff window for a few seconds, so you can see your changes. Nothing in it can be clicked to cast."
+      or "Shows a sample thanks in the box so you can see your changes. Nothing is sent from it, and it starts no cooldown." })
+  add({ type = "button", label = "Reset position", text = "Reset",
+    func = function() if ns.ResetWindow and ns.ResetWindow(area) then ns.Print("the " .. who .. " is back in its default place at 100% scale and opacity.") end end,
+    desc = "Puts the " .. who .. " back in its default place at 100% scale and opacity (/merci reset does this for both windows)." })
+
+  -- 8. Extras
+  if isPanel then
+    add({ type = "slider", key = "listSize", label = "Max shown", min = 1, max = 5, step = 1,
+      desc = "How many nearby players the buff window shows at most." })
+    add({ type = "dropdown", key = "panelGrow", label = "Grow direction",
       values = { down = "Down: first player at the top", up = "Up: first player at the bottom" }, order = { "down", "up" },
-      desc = "Which way the list fills: the first player on the top row, or on the bottom row with the rest above." },
-    { type = "toggle", key = "panelFlip", label = "Flip left/right",
-      desc = "Mirrors every row: the range dot, name, check mark and level change sides." },
-  })
-  card("Buff list", "Opacity and fade", nil, ns.FadeItems("panel"))
+      desc = "Which way the list fills: the first player on the top row, or on the bottom row with the rest above." })
+    add({ type = "toggle", key = "panelFlip", label = "Flip left/right",
+      desc = "Mirrors every row: the range dot, name, check mark and level change sides." })
+  else
+    add({ type = "slider", key = "promptTimeout", label = "Timeout (seconds)", min = 0, max = 15, step = 1,
+      desc = "How long a thanks waits in the approval box for your click before it goes away unsent, 1 to 15 seconds. 0 = never time out. The same setting as on the Thanks page." })
+  end
+  return { label = isPanel and "Buff window" or "Thanks window",
+    desc = isPanel and "The list of nearby players you can buff." or "The box that offers a thanks to someone who buffed you.",
+    items = items }
+end
 
-  -- Thanks window: no fade settings (it is a short popup with its own Timeout)
-  card("Thanks window", "Thanks window", "The box that offers a thanks to someone who buffed you.", {
-    { type = "button", label = "Preview", text = "Show a sample",
-      func = function() ns.PreviewPrompt() end,
-      desc = "Shows a sample thanks in the box so you can see your changes. Nothing is sent from it, and it starts no cooldown." },
-  })
-  card("Thanks window", "Size", nil, {
-    { type = "slider", key = "thanksScale", label = "Scale", min = 0.5, max = 2, step = 0.05, unit = "x",
-      desc = "How big the thanks window is. With Daylight UI this is the same size its mover's mouse wheel sets in unlock mode." },
-  })
-  card("Thanks window", "Timeout", nil, {
-    { type = "slider", key = "promptTimeout", label = "Timeout (seconds)", min = 0, max = 15, step = 1,
-      desc = "How long a thanks waits in the approval box for your click before it goes away unsent, 1 to 15 seconds. 0 = never time out. The same setting as on the Thanks page." },
-  })
-  return groups
+function ns.LookGroups()
+  return { windowBox("panel"), windowBox("thanks") }
 end
 
 -- ---------------------------------------------------------------------
--- Migration (v0.6.2): the earlier per-window look values (panelFont, thanksFont, ...) become
--- one shared set (lookFont, ...). The buff list's values win; the thanks window's are used
--- only where the buff list still has its default. Runs once (the setting lookShared).
+-- Migration (v0.6.3): the look settings are per window now.
+--
+-- 0.6.2 had ONE look for both windows (lookFont, lookTextSize, lookNameColor, lookBg,
+-- lookBgAlpha, lookStyle), copied in from the first per-window values; the panel* / thanks*
+-- values were left behind. Now each window has its own, so once (setting lookSplit) both are
+-- seeded from the 0.6.2 shared values: the shared value when 0.6.2's migration ran (setting
+-- lookShared), else whatever the window already had. A window whose seeded text or background
+-- differs from the defaults also gets "Use Daylight UI global style" switched off, so the look
+-- the player chose is not hidden behind the global style.
+--
+-- Safe in both storages (the Daylight UI profile and MerciDB): it only goes through ns.Get /
+-- ns.Set, and it records itself as done in the profile and, when the profile didn't take the
+-- write, in MerciDB.lookSplit. Running it twice does nothing.
 -- ---------------------------------------------------------------------
 local function same(a, b)
   if type(a) == "table" and type(b) == "table" then
@@ -280,22 +316,39 @@ local function copy(v)
   return t
 end
 
+function ns.LookMigrated() return ns.Get("lookSplit") == true or ns.db().lookSplit == true end
+
 function ns.MigrateLook()
-  if ns.Get("lookShared") == true then return false end
-  ns.Set("lookShared", true)
-  for _, pair in ipairs({ { "Font", "lookFont" }, { "TextSize", "lookTextSize" }, { "NameColor", "lookNameColor" },
-                          { "Bg", "lookBg" }, { "BgAlpha", "lookBgAlpha" }, { "Look", "lookStyle" } }) do
-    local old, new = pair[1], pair[2]
-    local def = ns.DEFAULTS[new]
-    if def ~= nil then
-      local p = ns.Get("panel" .. old)
-      local t = ns.Get("thanks" .. old)
-      local pick
-      if p ~= nil and not same(p, def) then pick = p
-      elseif t ~= nil and not same(t, def) then pick = t end
-      if pick ~= nil then ns.Set(new, copy(pick)) end
+  if ns.LookMigrated() then return false end
+  local fromShared = ns.Get("lookShared") == true
+  local SEED = { { "Font", "lookFont" }, { "TextSize", "lookTextSize" }, { "NameColor", "lookNameColor" },
+                 { "Bg", "lookBg" }, { "BgAlpha", "lookBgAlpha" } }
+  for _, area in ipairs(AREAS) do
+    local custom = false
+    for _, pair in ipairs(SEED) do
+      local key = area .. pair[1]
+      if fromShared then
+        local v = ns.Get(pair[2])
+        if v ~= nil then ns.Set(key, copy(v)) end
+      end
+      local v, def = ns.Get(key), ns.DEFAULTS[key]
+      if pair[1] ~= "BgAlpha" and v ~= nil and not same(v, def) then custom = true end
+    end
+    if ns.HAS_LOOK then
+      local look = ns.Get(area .. "Look")
+      if fromShared then
+        local shared = ns.Get("lookStyle")
+        if type(shared) == "table" then look = copy(shared) end
+      end
+      if type(look) == "table" then
+        look = copy(look)
+        if custom then look.global = false end
+        if fromShared or custom then ns.Set(area .. "Look", look) end
+      end
     end
   end
+  ns.Set("lookSplit", true)
+  if ns.Get("lookSplit") ~= true then ns.db().lookSplit = true end      -- the profile didn't take it
   return true
 end
 

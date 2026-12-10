@@ -381,7 +381,7 @@ local function build()
   status:SetPoint("RIGHT", panel, "RIGHT", -30, 0)
   status:SetWordWrap(false)
   ns.LookText("panel", status, "small")
-  local close = ns.Close(panel, function() ns.SetShown(false) end)
+  local close = ns.Close(panel, function() ns.ClosePanel() end)
   close:SetPoint("TOPRIGHT", -6, -6)
 
   -- Rescan: look again right now (the list also looks every 2 seconds and when a nameplate
@@ -648,6 +648,92 @@ local function noticeNewPeople()
   listedKeys = now
   if fresh and ns.FadeWake then ns.FadeWake("panel") end
 end
+-- ---------------------------------------------------------------------
+-- v0.6.3: "Show with friendly target" (setting panelTargetShow, default OFF).
+--
+-- Off: nothing here runs; the window is the nearby list, as before.
+-- On: the window is TARGET-DRIVEN. It opens when you target a friendly player the list would
+-- offer (same rules as the list: a player, not you, friendly, alive, passes the level / class /
+-- PvP filters, lacks your buff, is in range) while the gate allows it (not combat, dead, a group
+-- or instance when those are on, quiet, plates on...). The target is pinned as the TOP row and
+-- the other people the list would show follow below it, up to Max shown. It closes when the
+-- target has your buff, the target is dropped, or it changes to someone not eligible. Changing
+-- to another eligible friendly keeps it open with the new target on top (no hide / show, so no
+-- flicker). Once open for a target it stays open while that target is briefly out of range
+-- (the row just greys); it closes after TARGET_OOR_SECONDS out of range.
+--
+-- How it fits with the rest:
+--   * The saved hidden flag (MerciDB.hidden) is NEVER written by target mode. It is the
+--     player's own: "/merci hide" sets it, and while it is set target mode keeps the window
+--     closed (an explicit choice is honored); a bare "/merci" clears it, as always.
+--   * The close X in target mode only dismisses the window for the current target (until the
+--     target changes); it does not set the hidden flag.
+--   * "Visible" (Daylight UI's fade) still decides how solid a SHOWN window is: target mode
+--     decides whether it is shown at all. Pinning a new target wakes the fade (like a new person
+--     in the list), so the window is seen, then fades per Visible / Delay.
+--   * A bare "/merci" still opens the window on purpose, kept for ns.FORCE_VISIBLE_SECONDS.
+-- ---------------------------------------------------------------------
+ns.TARGET_OOR_SECONDS = 6
+local targetState = { key = nil, oorSince = nil, dismissed = nil }
+function ns.TargetModeOn() return ns.Get("panelTargetShow") == true end
+function ns.TargetKey() return targetState.key end
+
+-- TargetPick(b): the targeted friendly as a list candidate, or nil when the window should not
+-- be open for it. Reads the target like a nameplate unit (Describe is secret-value safe).
+function ns.TargetPick(b)
+  local pick
+  if b and isTrue(try(UnitExists, "target")) then
+    local c = ns.Describe("target", b)
+    if c and c.key ~= targetState.dismissed and c.has == false then
+      local open = targetState.key == c.key
+      if c.inRange == true then
+        targetState.oorSince = nil
+        pick = c
+      elseif open and c.inRange ~= true then
+        -- open already: a target that steps out of range (or whose range can't be read for a
+        -- moment) stays; only a long stretch out of range closes it
+        if c.inRange == false then targetState.oorSince = targetState.oorSince or ns.now()
+        else targetState.oorSince = nil end
+        if not targetState.oorSince or ns.now() - targetState.oorSince < ns.TARGET_OOR_SECONDS then pick = c end
+      end
+    end
+  end
+  if pick then
+    if targetState.key ~= pick.key and ns.FadeWake then ns.FadeWake("panel") end   -- seen for a moment, then Visible / Delay
+    targetState.key = pick.key
+  else
+    targetState.key, targetState.oorSince = nil, nil
+  end
+  return pick
+end
+
+-- PinTarget(c, size): put the target in row 1 and the rest of the list after it.
+local function pinTarget(c, size)
+  local out = { c }
+  for i = 1, 5 do
+    local s = ns.slots[i]
+    if s and s.key ~= c.key and #out < size then out[#out + 1] = s end
+  end
+  c.miss, c.oor, c.done = 0, 0, 0
+  for i = 1, 5 do ns.slots[i] = out[i] end
+end
+
+-- ClosePanel(): the X on the window.
+function ns.ClosePanel()
+  if ns.TargetModeOn() then
+    targetState.dismissed = targetState.key or targetState.dismissed
+    if ns.ForceClear then ns.ForceClear() end
+    ns.RefreshPanel(true)
+    return
+  end
+  ns.SetShown(false)
+end
+
+function ns.TargetChanged()
+  targetState.dismissed = nil
+  if ns.TargetModeOn() then C_Timer.After(0, function() ns.RefreshPanel() end) end
+end
+
 function ns.RefreshPanel(force, manual)
   if not panel or InCombatLockdown() then return end
   local hold = (force ~= true) and hovering()
@@ -677,7 +763,12 @@ function ns.RefreshPanel(force, manual)
     local userWants = not ns.db().hidden
     local quiet = why == "quiet"
     local plates = why == "friendly nameplates are off"
-    if not userWants or (not on and not quiet and not plates) then
+    -- v0.6.3: target mode. The pinned target (nil when the setting is off).
+    local targetMode = ns.TargetModeOn()
+    local pinned = (targetMode and userWants and on) and ns.TargetPick(b) or nil
+    if targetMode and not pinned and targetState.key then targetState.key = nil end
+    if not userWants or (not on and not quiet and not plates)
+        or (targetMode and not pinned and not (ns.PanelForced and ns.PanelForced())) then
       paintRows(b or {}, 0)
       panel:Hide()
       if manual then ns.GateSummary(userWants and why or "you hid the Merci window (/merci shows it)", true) end
@@ -690,6 +781,8 @@ function ns.RefreshPanel(force, manual)
     if on then
       local st = {}
       ns.UpdateModel(hold, st)
+      local sizeNow = math.max(1, math.min(5, ns.Get("listSize") or 4))
+      if pinned and not (hold and ns.slots[1] and ns.slots[1].key == pinned.key) then pinTarget(pinned, sizeNow) end
       noticeNewPeople()
       -- The summary: always on Rescan, and whenever nothing was listed while plates are visible.
       local rowsShown = 0
@@ -705,7 +798,7 @@ function ns.RefreshPanel(force, manual)
         setStatus("Low mana (" .. pct .. "%)", c)
       elseif used == 0 then
         -- v0.6.2: an empty list says so plainly.
-        setStatus("No players nearby to buff.", ns.Color("LABEL"))
+        setStatus("No eligible players nearby", ns.Color("LABEL"))
       else
         setStatus("Click a name to buff.", ns.Color("LABEL"))
       end
@@ -815,6 +908,11 @@ local function plateChanged()
   scanQueued = true
   C_Timer.After(0.3, function() scanQueued = false; ns.RefreshPanel() end)
 end
+ns.On("PLAYER_TARGET_CHANGED", function() ns.TargetChanged() end)
+-- the target gained or lost an aura (it got the buff): look again soon (target mode only)
+ns.On("UNIT_AURA", function(_, unit)
+  if ns.plainStr(unit) == "target" and ns.TargetModeOn() then plateChanged() end
+end)
 ns.On("NAME_PLATE_UNIT_ADDED", plateChanged)
 ns.On("NAME_PLATE_UNIT_REMOVED", plateChanged)
 ns.On("PLAYER_REGEN_ENABLED", soon)

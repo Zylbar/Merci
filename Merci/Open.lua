@@ -36,6 +36,7 @@ end
 local function sitting() return ns.CampfireState() == "sitting" end
 
 function ns.PanelForced() return ns.now() < forceUntil end
+function ns.ForceClear() forceUntil = 0 end         -- v0.6.3: the X in target mode ends an explicit open
 
 -- The wake function handed to Daylight UI's fade: true for a moment after something changed,
 -- or while an explicit open keeps the window visible by the campfire.
@@ -112,13 +113,13 @@ function ns.ForceVisible()
   if ns.FadeWake then ns.FadeWake("panel", ns.FORCE_VISIBLE_SECONDS) end
   if ns.Opacity and ns.Opacity("panel") < 0.05 then
     ns.Set(ns.FADE_PATH.panel .. ".opacity", 1)
-    fixed[#fixed + 1] = "Opacity was 0%, set to 100%"
+    fixed[#fixed + 1] = "Its opacity was 0%, so it was set to 100%."
   end
   local a = num(f.GetAlpha and try(f.GetAlpha, f))          -- read before Merci touches it
   if not ns.fadeJoined and f.SetAlpha and not InCombatLockdown() then f:SetAlpha(ns.Opacity and ns.Opacity("panel") or 1) end
   if a and a < 0.05 and f.SetAlpha and not InCombatLockdown() then
     f:SetAlpha(1)                                   -- something else left it invisible
-    fixed[#fixed + 1] = "alpha was " .. string.format("%.2f", a) .. ", set to 1"
+    fixed[#fixed + 1] = "It was invisible (alpha " .. string.format("%.2f", a) .. "), so it was made visible."
   end
   return true, fixed
 end
@@ -192,19 +193,19 @@ function ns.OpenFromCommand()
   ns.db().hidden = false
   local _, fixed = ns.ForceVisible()
   fixed = fixed or {}
-  if clearedHidden then fixed[#fixed + 1] = "it was hidden (saved); shown again" end
+  if clearedHidden then fixed[#fixed + 1] = "It was hidden from before." end
   local posOk, posWhy = ns.CheckPosition(f)
   if not posOk and not InCombatLockdown() then
     centerFrame("panel", f, 0)
     ns.db().pos.panel = nil
-    fixed[#fixed + 1] = "position was " .. tostring(posWhy) .. "; centered"
+    fixed[#fixed + 1] = "It was " .. tostring(posWhy) .. ", so it was centered."
   end
   ns.RefreshPanel(true)
   local after = ns.FrameState(panelFrame())
-  local note = (#fixed > 0) and (" (" .. table.concat(fixed, "; ") .. ")") or ""
   local camp = ns.CampfireState()
-  if camp and camp ~= "idle" then note = note .. " [Daylight UI campfire: " .. camp .. "]" end
-  ns.Log("/merci: opened the Merci window" .. note .. ". Before: " .. before .. " | after: " .. after .. " | saved before: " .. savedBefore)
+  if camp and camp ~= "idle" then fixed[#fixed + 1] = "Daylight UI's campfire scene is " .. camp .. "." end
+  local note = (#fixed > 0) and (" " .. table.concat(fixed, " ")) or ""
+  ns.Log("/merci: opened the Merci window." .. note .. " Before: " .. before .. " | after: " .. after .. " | saved before: " .. savedBefore)
   local pf = panelFrame()
   local a2 = num(pf and pf.GetAlpha and try(pf.GetAlpha, pf))
   local shown2 = pf and ns.plainBool(try(pf.IsShown, pf))
@@ -213,13 +214,13 @@ function ns.OpenFromCommand()
   else
     local rows = ns.panelRowCount or 0
     local on, why = ns.Gate()
-    if on and rows == 0 then
-      say("Merci window opened" .. note .. ". No players nearby to buff. (/merci hide hides it.)")
-    elseif not on and why == "friendly nameplates are off" then
-      say("Merci window opened" .. note .. ". Friendly nameplates are off, so no players can be listed. (/merci hide hides it.)")
-    else
-      say("Merci window opened" .. note .. ". (/merci hide hides it.)")
+    local tail = ""
+    if on and rows == 0 then tail = " No eligible players nearby."
+    elseif not on and why == "friendly nameplates are off" then tail = " Friendly nameplates are off, so no players can be listed." end
+    if ns.TargetModeOn and ns.TargetModeOn() then
+      tail = tail .. " 'Show with friendly target' is on, so it closes again unless you target an eligible friendly."
     end
+    say("Merci window opened." .. note .. tail .. " (/merci hide hides it.)")
   end
 end
 
@@ -234,6 +235,34 @@ end
 -- ---------------------------------------------------------------------
 -- /merci reset
 -- ---------------------------------------------------------------------
+-- ResetWindow(area): one window back to its default place, 100% scale and opacity, shown
+-- normally. area = "panel" or "thanks". Returns false in combat (the windows hold secure buttons).
+-- The Look & Feel page's "Reset position" button calls it for its own window; /merci reset
+-- does the same for both and also switches Merci back on.
+function ns.ResetWindow(area)
+  if InCombatLockdown() then
+    ns.Log("reset " .. area .. ": not done, you are in combat.")
+    say("can't reset the window in combat.")
+    return false
+  end
+  local f = area == "panel" and panelFrame() or thanksFrame()
+  local before = ns.FrameState(f)
+  ns.Set(area .. "Scale", 1)
+  ns.Set(ns.FADE_PATH[area] .. ".opacity", 1)
+  local mode = ns.Get(ns.FADE_PATH[area] .. ".mode")
+  if mode ~= nil and mode ~= "never" then ns.Set(ns.FADE_PATH[area] .. ".mode", "never") end
+  if ns.ApplyLook then ns.ApplyLook(area, true, true) end
+  centerFrame(area, f, area == "panel" and 0 or 200)
+  ns.db().pos[area] = nil
+  if area == "panel" then ns.db().posOwn = nil; ns.db().hidden = false end
+  if f and f.SetScale then f:SetScale(1) end
+  if area == "panel" then ns.ForceVisible() end
+  if f and f.SetAlpha then f:SetAlpha(1) end
+  if area == "panel" then ns.RefreshPanel(true) elseif ns.RefreshPrompt then ns.RefreshPrompt() end
+  ns.Log("reset " .. area .. ": centered, scale and opacity 100%. Before: " .. before .. " | after: " .. ns.FrameState(f))
+  return true
+end
+
 function ns.ResetWindows()
   if InCombatLockdown() then
     ns.Log("/merci reset: not done, you are in combat.")
@@ -241,28 +270,9 @@ function ns.ResetWindows()
     return false
   end
   local before = ns.FrameState(panelFrame())
-  -- scale and alpha settings back to 100%
-  for _, area in ipairs({ "panel", "thanks" }) do
-    ns.Set(area .. "Scale", 1)
-    ns.Set(ns.FADE_PATH[area] .. ".opacity", 1)
-  end
-  if ns.ApplyLook then ns.ApplyLook(nil, true, true) end
-  centerFrame("panel", panelFrame(), 0)
-  centerFrame("thanks", thanksFrame(), 200)
-  ns.db().pos.panel = nil; ns.db().pos.thanks = nil; ns.db().posOwn = nil
-  ns.db().hidden = false
   if ns.Get("enabled") == false then ns.Set("enabled", true) end
-  for _, area in ipairs({ "panel", "thanks" }) do
-    local mode = ns.Get(ns.FADE_PATH[area] .. ".mode")
-    if mode ~= nil and mode ~= "never" then ns.Set(ns.FADE_PATH[area] .. ".mode", "never") end
-  end
-  local pf, tf = panelFrame(), thanksFrame()
-  if pf and pf.SetScale then pf:SetScale(1) end
-  if tf and tf.SetScale then tf:SetScale(1) end
-  ns.ForceVisible()
-  if pf and pf.SetAlpha then pf:SetAlpha(1) end
-  if tf and tf.SetAlpha then tf:SetAlpha(1) end
-  ns.RefreshPanel(true)
+  ns.ResetWindow("panel")
+  ns.ResetWindow("thanks")
   ns.Log("/merci reset: windows centered, scale and opacity 100%. Before: " .. before .. " | after: " .. ns.FrameState(panelFrame()))
   say("windows reset: centered, scale and opacity 100%.")
   return true

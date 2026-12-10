@@ -40,7 +40,11 @@ function ns.Status()
   local fade = "fade: opacity " .. tostring(ns.Opacity and ns.Opacity("panel")) .. ", mode " .. tostring(ns.Get(ns.FADE_PATH.panel .. ".mode"))
   if ns.fadeJoined then fade = fade .. " (Daylight UI's fade)" end
   if ns.PanelForced and ns.PanelForced() then fade = fade .. ", kept visible after /merci" end
-  lines[#lines + 1] = "Buff list window: " .. state .. " | " .. fade .. " | rows: " .. tostring(ns.panelRowCount or 0)
+  lines[#lines + 1] = "Buff window: " .. state .. " | " .. fade .. " | rows: " .. tostring(ns.panelRowCount or 0)
+  if ns.TargetModeOn and ns.TargetModeOn() then
+    lines[#lines + 1] = "Show with friendly target: on" .. (ns.TargetKey and ns.TargetKey() and " (a target is pinned)" or " (no eligible target)")
+      .. (ns.db().hidden and "; /merci hide is in effect, /merci opens it" or "")
+  end
   lines[#lines + 1] = "Commands: /merci options, /merci log, /merci why, /merci help"
   for _, l in ipairs(lines) do ns.Print(l) end
   return lines
