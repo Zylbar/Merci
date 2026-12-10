@@ -461,6 +461,7 @@ end
 -- the 2 s window (see collect below). Chooses and sends (or queues) ONE message.
 local function thank(g, buffs)
   if not ns.Get("thanks") then return end
+  if ns.ThanksOffInGroup() then return auraWhy("group", "in a party or raid, and 'Thank players while in a group' is off.") end
   if ns.Get("offInInstances") and isTrue(try(IsInInstance)) then return end
   local no, why = ns.DoNotThank(g)
   if no then return ns.Log("Not thanking", g.full .. ":", why .. ".") end
@@ -472,7 +473,7 @@ local function thank(g, buffs)
   if ns.IsQuiet and ns.IsQuiet() then
     return ns.Log("Quiet: not thanking", g.full .. ".")
   end
-  if enqueue(g, buffs) then return end
+  if not ns.InAnyGroup() and enqueue(g, buffs) then return end
   local cd = (ns.Get("cooldown") or 10) * 60
   local ago = thankedAgo(g)
   if ago and ago < cd then
@@ -483,9 +484,27 @@ local function thank(g, buffs)
   if dago and dago < ns.DISMISS_GUARD then
     return ns.Debug("Thanks for", g.full, "was just dismissed: not offering it again at once.")
   end
-  local item = { key = g.key, giver = g, buffs = buffs, t = ns.now(), channel = ns.Get("channel") }
+  -- v0.6.4 (t347): in a party or raid with "Thank players while in a group" on, thanks go out
+  -- only as an automatic whisper: no approval window, no Say or emote. The saved mode and
+  -- channel are not changed.
+  local groupWhisper = ns.InAnyGroup() and ns.Get("thankInGroups") == true
+  local item = { key = g.key, giver = g, buffs = buffs, t = ns.now(), channel = groupWhisper and "WHISPER" or ns.Get("channel") }
   -- Automatic mode: whisper, guild and party go out at once. Say and emote need a click.
   local channel = item.channel
+  if groupWhisper then
+    if not ns.CanSend("WHISPER", g) then
+      return ns.Log("Couldn't whisper the thanks to", g.full .. ": not sent, no cooldown.")
+    end
+    local i = pickIndex(pool)
+    if not i then return end
+    lastPick = pool[i].t
+    if ns.SendAll("WHISPER", g, ns.Lines(pool[i].t, g, joinBuffs(buffs))) == false then
+      return ns.Log("Couldn't send the thanks to", g.full .. ": not sent, no cooldown.")
+    end
+    markThanked(g)
+    ns.Log("Thanked", g.full, "automatically (Whisper, " .. pool[i].set .. ").")
+    return
+  end
   if ns.Get("thanksMode") == "automatic" and not ns.CHANNEL_NEEDS_CLICK[channel] and ns.CanSend(channel, g) then
     local i = pickIndex(pool)
     if i then
@@ -514,7 +533,13 @@ end
 ns.THANKS_WAIT = 2
 local waiting = {}     -- waiting[i] = { giver, buffs = { "A", "B" }, dead = false }
 
+local auraWhy
+
 local function collect(g, buff)
+  if ns.ThanksOffInGroup() then
+    -- nothing is sent, shown, queued or put on the cooldown; one debug note per zone
+    return auraWhy("group", "in a party or raid, and 'Thank players while in a group' is off.")
+  end
   ns.Log(g.full, "buffed you with", buff .. ".")
   for _, w in ipairs(waiting) do
     if not w.dead and samePerson(w.giver, g) then
@@ -544,12 +569,21 @@ end
 -- normally elsewhere.
 local whySeen = {}
 function ns.ResetAuraWhy() wipe(whySeen) end
-local function auraWhy(key, ...)
+function auraWhy(key, ...)
   if not (ns.Get and ns.Get("debug")) then return end
   if whySeen[key] then return end
   whySeen[key] = true
   ns.Debug("Buff on you not thanked:", ...)
 end
+
+-- v0.6.4: in a party or raid, thanks are off unless "Thank players while in a group" is on.
+function ns.InAnyGroup()
+  return isTrue(try(IsInGroup)) or isTrue(try(IsInRaid))
+end
+function ns.ThanksOffInGroup()
+  return ns.InAnyGroup() and ns.Get("thankInGroups") ~= true
+end
+
 
 -- ---------------------------------------------------------------------
 -- v0.6.1: UNIT_AURA under "secret values".
@@ -1162,6 +1196,23 @@ local function finishItem(it, sent)
   if sent or it.sent then markThanked(it.giver) else markDismissed(it.giver) end
   if P.item == it then P.item, P.lines = nil, nil end
 end
+-- v0.6.4: in a party or raid the approval window never shows. Thanks that were waiting in it
+-- when you joined the group are dropped unsent, with no cooldown, and are not kept to be
+-- offered after you leave the group.
+function ns.DropGroupPrompts()
+  if not ns.InAnyGroup() or #queue == 0 then return end
+  for i = #queue, 1, -1 do
+    local it = queue[i]
+    handled[it] = true
+    table.remove(queue, i)
+  end
+  P.item, P.lines = nil, nil
+  hideInner()
+  ns.Debug("in a party or raid: waiting thanks dropped, no approval window")
+end
+ns.On("GROUP_ROSTER_UPDATE", function() ns.DropGroupPrompts() end)
+ns.On("PLAYER_ENTERING_WORLD", function() ns.DropGroupPrompts() end)
+
 local function dropHandled()
   for i = #queue, 1, -1 do if handled[queue[i]] then table.remove(queue, i) end end
 end

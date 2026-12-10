@@ -2,6 +2,9 @@
 
 ## Unreleased (0.6.4)
 
+- **New option "Thank players while in a group"** (Thanks page, off by default). While you are in a party or raid and it is off, Merci doesn't thank anyone who buffs you: no thanks window, no whisper, no Say or emote. It writes at most one [debug] note per zone, and those players are not put on the cooldown. When it is on, thanks in a group are sent automatically by whisper only: the approval window never appears in a group, even in Approved mode, and Say or emote are not used. Your saved Thanks mode and channel are not changed, and outside a group thanks work as you set them. A thanks already waiting in the approval window when you join a group is dropped unsent.
+- **Thanks window "Visible" dropdown.** "Fade out of combat" and "Fade in combat" are removed here too, as in the Buff window box. It now offers Always, Fade until mouseover and Only when something changes. A saved combat choice for either window becomes Always at login.
+
 - **Buff window "Visible" dropdown.** The two choices that depend on combat, "Fade out of combat" and "Fade in combat", are gone from the Buff window box: the buff window is always hidden in combat and in a group anyway. It now offers Always, Fade until mouseover and Only when something changes. A saved "Fade out of combat" or "Fade in combat" for the buff window becomes Always at login. The Thanks window box keeps all five choices.
 - **Off in a group or raid is now permanent** for the buff window. The "Off in a group or raid" checkbox is removed from the options, and the buff list stays off whenever you are in a group or raid. "Off inside instances" is unchanged. Thanks still work in a group as before. Bare `/merci` in a group still refuses, and now says "Merci's buff list is off in a group or raid." instead of telling you to turn off an option.
 

@@ -128,6 +128,9 @@ ns.OPTIONS = { pages = {
     groups = {
       { label = "Thanks", items = {
         { type = "toggle", key = "thanks", label = "Thank people who buff me" },
+        { type = "toggle", key = "thankInGroups", label = "Thank players while in a group",
+          desc = "Off (the default): while you are in a party or raid, Merci doesn't thank anyone who buffs you. On: in a group, thanks are sent automatically by whisper only, with no approval window and no Say or emote. Outside a group, thanks work as you set them.",
+          disabled = notThanking },
         { type = "dropdown", key = "thanksMode", label = "Thanks mode",
           values = { approved = "Approved (I click Send)", automatic = "Automatic" }, order = { "approved", "automatic" },
           desc = "Automatic (the default) sends whisper, guild and party thanks at once, with no popup. Approved shows the approval box, with arrows to look at other lines. Say and emote always wait for your click. Merci waits 2 seconds after a person's first buff, so several buffs from that person get one thanks.",

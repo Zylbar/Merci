@@ -417,6 +417,7 @@ ns.DEFAULTS = {
   autoPlates = false,       -- turn friendly player plates on at login
   lowMana = 20,             -- warn below this % mana (0 = never)
   thanks = true,
+  thankInGroups = false,    -- v0.6.4: thank people who buff you while you are in a party or raid
   thanksMode = "automatic", -- "automatic" (whisper/guild/party go out with no popup; v0.3 default) | "approved" (you click Send)
   channel = "WHISPER",
   msgMode = "random",       -- "random" (never the same line twice in a row) | "cycle" | "fixed"

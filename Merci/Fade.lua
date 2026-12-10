@@ -116,16 +116,19 @@ ns.FADE_MODE_ORDER = { "never", "ooc", "combat", "always", "float" }
 ns.PANEL_FADE_MODES = { never = "Always", always = "Fade until mouseover", float = "Only when something changes" }
 ns.PANEL_FADE_MODE_ORDER = { "never", "always", "float" }
 
--- MigratePanelFadeMode(): v0.6.4: a saved buff-window Visible of "Fade out of combat" (ooc) or
--- "Fade in combat" (combat) becomes "Always" (never).
+-- MigratePanelFadeMode(): v0.6.4: a saved Visible of "Fade out of combat" (ooc) or "Fade in
+-- combat" (combat) becomes "Always" (never), for the buff window and the thanks window.
 function ns.MigratePanelFadeMode()
-  local key = ns.FADE_PATH.panel .. ".mode"
-  local m = ns.Get(key)
-  if m == "ooc" or m == "combat" then
-    ns.Set(key, "never")
-    return true
+  local changed = false
+  for _, area in ipairs({ "panel", "thanks" }) do
+    local key = ns.FADE_PATH[area] .. ".mode"
+    local m = ns.Get(key)
+    if m == "ooc" or m == "combat" then
+      ns.Set(key, "never")
+      changed = true
+    end
   end
-  return false
+  return changed
 end
 
 function ns.FadeItems(area, extraOff)
@@ -141,9 +144,9 @@ function ns.FadeItems(area, extraOff)
   }
   if not ns.CanFade() then return items end
   -- v0.6.4: the buff window is always hidden in combat and in a group, so its Visible dropdown
-  -- leaves out the two combat-based choices. The thanks window keeps all five.
-  local modes, order = ns.FADE_MODES, ns.FADE_MODE_ORDER
-  if area == "panel" then modes, order = ns.PANEL_FADE_MODES, ns.PANEL_FADE_MODE_ORDER end
+  -- leaves out the two combat-based choices, and so does the thanks window (both hide in combat).
+  local modes, order
+  modes, order = ns.PANEL_FADE_MODES, ns.PANEL_FADE_MODE_ORDER   -- v0.6.4: both boxes
   local more = {
     { type = "dropdown", key = prefix .. "mode", label = "Visible", values = modes, order = order,
       fallback = "never", fadeOnly = true, disabled = pageOff,
