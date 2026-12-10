@@ -713,7 +713,7 @@ ns.WORLD_EFFECT_SPELLS = { [1229739] = true, [1289723] = true, [1229741] = true 
 ns.WORLD_EFFECT_NAMES = {
   ["resting"] = true, ["well-rested"] = true, ["well rested"] = true, ["camp benefits"] = true,
   ["welcoming campfire"] = true, ["campfire nearby"] = true,
-  ["honorless target"] = true,
+  ["honorless target"] = true, ["might of stormwind"] = true,
 }
 function ns.IsWorldEffect(spellId, name)
   if spellId and ns.WORLD_EFFECT_SPELLS[spellId] then return true end

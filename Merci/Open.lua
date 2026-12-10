@@ -35,14 +35,23 @@ function ns.CampfireState()
 end
 local function sitting() return ns.CampfireState() == "sitting" end
 
-function ns.PanelForced() return ns.now() < forceUntil end
-function ns.ForceClear() forceUntil = 0 end         -- v0.6.3: the X in target mode ends an explicit open
+-- v0.6.4: a "manually opened" session. Bare /merci starts it; it lasts until the X, /merci hide
+-- or a hard gate (combat, group or raid, instance, dead, off) ends it. There is no timer any
+-- more. While it lasts, target mode does not hide the window and the city / inn quiet gates
+-- give way, so the list works.
+local manualOpen = false
+function ns.ManualOpen() return manualOpen end
+function ns.StartManualOpen() manualOpen = true end
+function ns.EndManualOpen() manualOpen = false; forceUntil = 0 end
+
+function ns.PanelForced() return manualOpen end
+function ns.ForceClear() ns.EndManualOpen() end         -- the X in target mode ends an explicit open
 
 -- The wake function handed to Daylight UI's fade: true for a moment after something changed,
 -- or while an explicit open keeps the window visible by the campfire.
 function ns.PanelWake()
   if ns.FadeAwake and ns.FadeAwake("panel") then return true end
-  return ns.now() < forceUntil
+  return ns.now() < forceUntil      -- only the short pop-up after an explicit open
 end
 
 -- ---------------------------------------------------------------------
@@ -90,6 +99,8 @@ function ns.OpenBlocker(open)
   if on then return nil end
   if why == "quiet" then return "Quiet is on: the Quiet button is running. /merci wake ends it" end
   if why == "friendly nameplates are off" then return nil end   -- the window shows a button to turn them on
+  -- v0.6.4: the city / inn quiet gates are soft: a typed /merci opens the window anyway.
+  if why == "in a city" or why == "at an inn" then return nil end
   local text = {
     ["at an inn"] = "Merci is quiet: you're resting at an inn. Turn off 'Quiet at inns' in the options to see the list here",
     ["in a city"] = "Merci is quiet: you're resting in a city. Turn off 'Quiet in cities' in the options to see the list here",
@@ -203,6 +214,7 @@ function ns.OpenFromCommand()
   end
   local clearedHidden = ns.db().hidden == true
   ns.db().hidden = false
+  ns.StartManualOpen()
   local _, fixed = ns.ForceVisible()
   fixed = fixed or {}
   if clearedHidden then fixed[#fixed + 1] = "It was hidden from before." end
@@ -230,9 +242,6 @@ function ns.OpenFromCommand()
     local tail = ""
     if on and rows == 0 then tail = " No eligible players nearby."
     elseif not on and why == "friendly nameplates are off" then tail = " Friendly nameplates are off, so no players can be listed." end
-    if ns.TargetModeOn and ns.TargetModeOn() then
-      tail = tail .. " 'Show with friendly target' is on, so it closes again unless you target an eligible friendly."
-    end
     say("Merci window opened." .. note .. tail .. " (/merci hide hides it.)")
   end
 end
@@ -240,6 +249,7 @@ end
 -- HideFromCommand(): "/merci hide".
 function ns.HideFromCommand()
   local before = ns.FrameState(panelFrame())
+  ns.EndManualOpen()
   ns.SetShown(false)
   ns.Log("/merci hide: hid the Merci window. Before: " .. before)
   say("Merci window hidden. /merci shows it again.")
@@ -331,7 +341,8 @@ function ns.HoverAllowed(area)
     if ns.db().hidden then return false end                              -- /merci hide, the X
     if ns.IsQuiet and ns.IsQuiet() then return false end
     local on, why = ns.Gate()
-    if not on and why ~= "friendly nameplates are off" then return false end
+    local softOpen = ns.ManualOpen() and (why == "in a city" or why == "at an inn")
+    if not on and why ~= "friendly nameplates are off" and not softOpen then return false end
     if ns.TargetModeOn and ns.TargetModeOn() and not (ns.TargetKey and ns.TargetKey()) and not ns.PanelForced() then return false end
     return true
   end
@@ -363,3 +374,8 @@ watcher:SetScript("OnUpdate", function(_, elapsed)
   acc = 0
   pcall(ns.MouseOverTick)
 end)
+
+-- v0.6.4: combat is a hard gate. The refresh can't run in combat, so the combat-start event
+-- ends the manual-open session.
+ns.On("PLAYER_REGEN_DISABLED", function() if ns.ManualOpen() then ns.EndManualOpen() end end)
+ns.On("PLAYER_DEAD", function() if ns.ManualOpen() then ns.EndManualOpen(); if ns.RefreshPanel then ns.RefreshPanel() end end end)

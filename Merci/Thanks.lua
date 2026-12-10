@@ -701,7 +701,7 @@ local function processAura(raw)
   -- Campfire Nearby...) are not a buff from anyone: never thanked, and logged only with Debug
   -- log on. Checked before the "own" test, because the game puts them on you as yours.
   if ns.IsWorldEffect(id, buff) then
-    return ns.Debug("world or rest effect, not thanked:", buff)
+    return auraWhy("world" .. buff, buff .. ": a world or rest effect, not a buff from a player.")
   end
   -- v0.6.1: your own buffs (Inner Fire, Well-Rested, Camp Benefits...) and your pet's are not
   -- "somebody else's": no thanks and no log noise (debug only).
@@ -731,6 +731,10 @@ local function processAura(raw)
   end
   if g then
     collect(g, buff)
+  elseif guid and not guid:find("^Player%-") then
+    -- v0.6.4: the giver is an NPC or an object (Creature-, Vehicle-, GameObject-...): a world
+    -- effect, not a player buff. Debug-only, once per zone.
+    auraWhy("world" .. buff, buff .. ": a world or NPC effect, not a buff from a player.")
   else
     auraWhy("giver" .. buff, buff .. ": the giver (" .. (src or "by GUID") .. ") could not be read as another player.")
   end

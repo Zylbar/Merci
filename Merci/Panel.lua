@@ -778,10 +778,18 @@ function ns.RefreshPanel(force, manual)
     local plates = why == "friendly nameplates are off"
     -- v0.6.3: target mode. The pinned target (nil when the setting is off).
     local targetMode = ns.TargetModeOn()
-    local pinned = (targetMode and userWants and on) and ns.TargetPick(b) or nil
+    local pinned = (targetMode and userWants and (on or ((why == "in a city" or why == "at an inn") and ns.ManualOpen and ns.ManualOpen()))) and ns.TargetPick(b) or nil
     if targetMode and not pinned and targetState.key then targetState.key = nil end
-    if not userWants or (not on and not quiet and not plates)
-        or (targetMode and not pinned and not (ns.PanelForced and ns.PanelForced())) then
+    -- v0.6.4: a manually opened window (bare /merci) stays: target mode and the soft city / inn
+    -- quiet gates do not hide it. A hard gate ends the manual session.
+    local manualSession = ns.ManualOpen and ns.ManualOpen() or false
+    local soft = why == "in a city" or why == "at an inn"
+    if manualSession and not on and not soft and why ~= "friendly nameplates are off" and why ~= "quiet" then
+      if ns.EndManualOpen then ns.EndManualOpen() end
+      manualSession = false
+    end
+    if not userWants or (not on and not quiet and not plates and not (manualSession and soft))
+        or (targetMode and not pinned and not manualSession) then
       paintRows(b or {}, 0)
       panel:Hide()
       if manual then ns.GateSummary(userWants and why or "you hid the Merci window (/merci shows it)", true) end
@@ -791,7 +799,7 @@ function ns.RefreshPanel(force, manual)
     setBuffName(b and b.name or "")
     local used = 0
     platesBtn:SetShown(plates)
-    if on then
+    if on or (manualSession and soft) then
       local st = {}
       ns.UpdateModel(hold, st)
       local sizeNow = math.max(1, math.min(5, ns.Get("listSize") or 4))
@@ -883,6 +891,7 @@ end
 
 -- SetShown(on): the player's own show/hide (/merci, the close X). Remembered.
 function ns.SetShown(on)
+  if not on and ns.EndManualOpen then ns.EndManualOpen() end
   ns.db().hidden = not on
   if InCombatLockdown() then ns.Print("will update after combat.") return end
   ns.RefreshPanel()
