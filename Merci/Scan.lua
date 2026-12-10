@@ -171,11 +171,17 @@ function ns.Describe(u, b, st)
   local _, cls = try(UnitClass, u)
   c.class = plainStr(cls)
   -- Filters (these remove the person from the list entirely).
-  local my = plainNum(try(UnitLevel, "player")) or 1
+  -- v0.6.1: your own level can be unreadable (secret). It used to count as level 1, which made
+  -- everybody look "too far above you". Now the above / below checks are skipped then.
+  local my = plainNum(try(UnitLevel, "player"))
   if not c.level or c.level < 1 then bump(st, "levelUnknown"); note(st, u, c.full, c.level, "level unknown"); return nil end   -- -1 = "??" (far above you)
   if c.level < (ns.Get("minLevel") or 10) then bump(st, "belowMin"); note(st, u, c.full, c.level, "below minimum level " .. (ns.Get("minLevel") or 10)); return nil end
-  if c.level > my + ns.LevelLimit("maxAbove") then bump(st, "tooFarAbove"); note(st, u, c.full, c.level, "more than " .. ns.LevelLimit("maxAbove") .. " levels above you (you are " .. my .. ")"); return nil end
-  if c.level < my - ns.LevelLimit("maxBelow") then bump(st, "tooFarBelow"); note(st, u, c.full, c.level, "more than " .. ns.LevelLimit("maxBelow") .. " levels below you (you are " .. my .. ")"); return nil end
+  if my then
+    local up, down = ns.LevelLimit("maxAbove"), ns.LevelLimit("maxBelow")
+    if st then st.myLevel, st.upLimit, st.downLimit = my, up, down end
+    if c.level > my + up then bump(st, "tooFarAbove"); note(st, u, c.full, c.level, "more than " .. up .. " levels above you (you are " .. my .. ")"); return nil end
+    if c.level < my - down then bump(st, "tooFarBelow"); note(st, u, c.full, c.level, "more than " .. down .. " levels below you (you are " .. my .. ")"); return nil end
+  end
   if c.class and ns.Get("skipClass." .. c.class) == true then bump(st, "classSkip"); note(st, u, c.full, c.level, "class skipped (" .. ns.ClassName(c.class) .. ")"); return nil end
   if ns.Get("skipPvP") and isTrue(try(UnitIsPVP, u)) then bump(st, "pvp"); note(st, u, c.full, c.level, "PvP-flagged"); return nil end
   if ns.skipSession[c.key] then bump(st, "sessionSkip"); note(st, u, c.full, c.level, "skipped this session: " .. tostring(ns.skipSession[c.key])); return nil end
@@ -257,7 +263,15 @@ function ns.SummaryText(st)
   local parts = { string.format("%d nameplate%s visible, %d player plate%s", st.plates or 0, (st.plates or 0) == 1 and "" or "s",
     st.players or 0, (st.players or 0) == 1 and "" or "s") }
   local skipped = {}
-  for _, r in ipairs(REASONS) do if (st[r[1]] or 0) > 0 then skipped[#skipped + 1] = r[2] .. " " .. st[r[1]] end end
+  for _, r in ipairs(REASONS) do
+    if (st[r[1]] or 0) > 0 then
+      local text = r[2] .. " " .. st[r[1]]
+      -- v0.6.1: say which levels were compared, so "too far above you" can be checked at a glance.
+      if r[1] == "tooFarAbove" and st.myLevel then text = text .. " (you are level " .. st.myLevel .. ", limit " .. st.upLimit .. " above)"
+      elseif r[1] == "tooFarBelow" and st.myLevel then text = text .. " (you are level " .. st.myLevel .. ", limit " .. st.downLimit .. " below)" end
+      skipped[#skipped + 1] = text
+    end
+  end
   parts[#parts + 1] = "listed " .. (st.listed or 0)
   if #skipped > 0 then parts[#parts + 1] = "skipped: " .. table.concat(skipped, ", ") end
   local live = {}
@@ -266,7 +280,11 @@ function ns.SummaryText(st)
   local via = {}
   for k, v in pairs(st) do local src = k:match("^nameVia%.(.+)$"); if src then via[#via + 1] = src .. " " .. v end end
   if #via > 0 then table.sort(via); parts[#parts + 1] = "full name taken from: " .. table.concat(via, ", ") end
-  if st.rows then parts[#parts + 1] = "rows shown " .. st.rows end
+  -- v0.6.1: the window keeps a row for a few ticks after its person leaves the scan (so rows
+  -- don't flicker), so "listed 0" next to "rows shown 3" is normal: say so.
+  if st.rows then
+    parts[#parts + 1] = "rows shown " .. st.rows .. ((st.listed or 0) == 0 and st.rows > 0 and " (kept a few seconds from earlier scans)" or "")
+  end
   return table.concat(parts, "; ")
 end
 
@@ -484,7 +502,7 @@ local function spellMatches(id, name, b)
 end
 
 ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
-  if unit ~= "player" then return end
+  if plainStr(unit) ~= "player" then return end
   local id = plainNum(spellID)
   if not id or ns.LOGIN_NOISE[id] then return end
   local b = ns.CurrentBuff()

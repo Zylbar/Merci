@@ -497,8 +497,6 @@ local function collect(g, buff)
   end)
 end
 
-ns.On("PLAYER_ENTERING_WORLD", function() quietUntil = ns.now() + 5 end)
-
 -- AuraWhy(...): one log line per refused aura, but each distinct reason at most once a
 -- minute, so a busy city doesn't fill the log. It is what tells us WHY no thanks went out.
 local lastWhy, lastWhyAt = {}, {}
@@ -509,43 +507,218 @@ local function auraWhy(key, ...)
   ns.Log("Buff on you not thanked:", ...)
 end
 
-ns.On("UNIT_AURA", function(_, unit, info)
-  if unit ~= "player" then return end
-  local t = ns.now()
-  info = ns.plainTable(info)
-  if not info then return auraWhy("noinfo", "the game's aura data could not be read (secret or missing).") end
-  if info.isFullUpdate then
-    -- A full refresh after login / zoning: old buffs, not new ones (the 5 s login quiet
-    -- covers this too). Logged only in debug so it doesn't fill the log.
-    return ns.Debug("UNIT_AURA full update ignored")
+-- ---------------------------------------------------------------------
+-- v0.6.1: UNIT_AURA under "secret values".
+-- Forever hides parts of aura data from addon code (a secret boolean cannot even be tested
+-- with `if`: that raised "attempt to perform boolean test on field 'isFullUpdate'" dozens
+-- of times an hour in 0.6.0, so some buffs were never looked at). Rules now:
+--   * every field of updateInfo / an aura is read through plainBool / plainNum / plainStr /
+--     plainTable, never tested or compared raw; type() is the only thing used on a maybe-secret;
+--   * when the update itself can't be read, Merci lists the player's buffs again
+--     (C_UnitAuras) and looks at the ones whose auraInstanceID it has not seen yet;
+--   * when the caster is hidden (sourceUnit nil or secret) it asks for the caster's GUID
+--     (C_UnitAuras.GetAuraCasterGUID) and finds the person from the GUID.
+-- The combat log is NOT an option: COMBAT_LOG_EVENT_UNFILTERED is restricted for addons on
+-- Forever, and registering it raises ADDON_ACTION_BLOCKED, so Merci never registers it.
+-- ---------------------------------------------------------------------
+local function auraFn(name)
+  local api = C_UnitAuras
+  local fn = type(api) == "table" and api[name] or nil
+  return type(fn) == "function" and fn or nil
+end
+
+local known = nil     -- known[auraInstanceID] = true for the player's buffs already seen; nil = no baseline yet
+
+-- readHelpful(): the player's buffs now: set[id] = true, and a list of { id, data }. nil when
+-- the game won't say (it raises, or hands back something secret).
+local function readHelpful()
+  local set, list = {}, {}
+  local idsFn, byId = auraFn("GetUnitAuraInstanceIDs"), auraFn("GetAuraDataByAuraInstanceID")
+  if idsFn then
+    local ok, ids = pcall(idsFn, "player", "HELPFUL")
+    ids = ok and ns.plainTable(ids) or nil
+    if ids then
+      for _, raw in ipairs(ids) do
+        local id = plainNum(raw)
+        if id then set[id] = true; list[#list + 1] = { id = id, get = byId } end
+      end
+      return set, list
+    end
   end
-  if t < quietUntil then return auraWhy("login", "ignored: within 5 s of login or a zone change.") end
-  local added = ns.plainTable(info.addedAuras)
-  if not added then return end
-  for _, aura in ipairs(added) do
-    aura = ns.plainTable(aura)
-    if aura and plainBool(aura.isHelpful) ~= false then
-      -- v0.4.1: NO test on isFromPlayerOrPlayerPet. That flag means "applied by ANY player or
-      -- a player's pet" (documented), and world buffs carry it false with no source, but we
-      -- no longer depend on it: what decides is the source unit (a player who is not you).
-      local src = plainStr(aura.sourceUnit)
-      local dur = plainNum(aura.duration)
-      local id = plainNum(aura.spellId)
-      local buff = plainStr(aura.name) or (id and plainStr(try(C_Spell.GetSpellName, id))) or "a buff"
-      if not src then
-        auraWhy("nosrc" .. buff, buff .. ": no source (a world buff, or the game didn't say who cast it).")
-      elseif dur and dur < 120 then
-        auraWhy("short" .. buff, buff .. ": lasts under 2 minutes (a short effect, not a buff to thank for).")
+  local byIndex = auraFn("GetAuraDataByIndex")
+  if not byIndex then return nil end
+  for i = 1, 80 do
+    local ok, a = pcall(byIndex, "player", i, "HELPFUL")
+    if not ok then return nil end
+    if type(a) == "nil" then break end
+    local data = ns.plainTable(a)
+    local id = data and plainNum(data.auraInstanceID)
+    if id then set[id] = true; list[#list + 1] = { id = id, data = data } end
+  end
+  return set, list
+end
+
+-- AuraBaseline(): "these are the buffs on me now"; whatever is added after this is new.
+function ns.AuraBaseline() known = (readHelpful()) end
+
+-- casterGuid(aura): the caster's GUID when the game says it (a plain string), else nil.
+local function casterGuid(aura)
+  local id, fn = plainNum(aura.auraInstanceID), auraFn("GetAuraCasterGUID")
+  if not (id and fn) then return nil end
+  return plainStr(try(fn, "player", id))
+end
+
+local function isOwnGuid(guid) return guid ~= nil and guid == plainStr(try(UnitGUID, "player")) end
+
+local GUID_TOKENS = { "target", "focus", "mouseover", "party1", "party2", "party3", "party4" }
+for i = 1, 40 do GUID_TOKENS[#GUID_TOKENS + 1] = "nameplate" .. i end
+
+-- giverFromGuid(guid): the person behind a caster GUID. A unit token that shows the same GUID
+-- gives everything (as giverFrom does); failing that the game's own record of the GUID
+-- (GetPlayerInfoByGUID) gives name, class, race and sex.
+local function giverFromGuid(guid)
+  guid = plainStr(guid)
+  if not guid or isOwnGuid(guid) then return nil end
+  for _, tok in ipairs(GUID_TOKENS) do
+    if plainStr(try(UnitGUID, tok)) == guid then
+      local g = giverFrom(tok)
+      if g then return g end
+    end
+  end
+  if not guid:find("^Player%-") then return nil end
+  local _, cls, _, raceEn, sexN = try(GetPlayerInfoByGUID, guid)
+  local full = ns.GuidFull(guid)
+  if not full then return nil end
+  local fac = plainStr((try(UnitFactionGroup, "player")))
+  return { guid = guid, key = guid, full = full, name = full:match("^(%S+)") or full, class = plainStr(cls),
+    sex = SEX[plainNum(sexN) or 1], race = ns.RaceWord(plainStr(raceEn)), faction = fac and fac:lower() or nil }
+end
+
+-- processAura(raw): one new buff on the player: who cast it, is it worth a thanks.
+local function processAura(raw)
+  local aura = ns.plainTable(raw)
+  if not aura then
+    return auraWhy("secretaura", "a buff whose details the game hides from addons right now (secret).")
+  end
+  if plainBool(aura.isHelpful) == false then return end
+  -- v0.4.1: NO test on isFromPlayerOrPlayerPet. That flag means "applied by ANY player or
+  -- a player's pet" (documented), and world buffs carry it false with no source, but we
+  -- no longer depend on it: what decides is the source (a player who is not you).
+  local src = plainStr(aura.sourceUnit)
+  local dur = plainNum(aura.duration)
+  local id = plainNum(aura.spellId)
+  local buff = plainStr(aura.name) or (id and plainStr(try(C_Spell.GetSpellName, id))) or "a buff"
+  -- v0.6.1: your own buffs (Inner Fire, Well-Rested, Camp Benefits...) and your pet's are not
+  -- "somebody else's": no thanks and no log noise (debug only).
+  if src == "player" or src == "pet" or src == "vehicle" then
+    return ns.Debug("own buff, not thanked:", buff)
+  end
+  local guid
+  if not src then
+    guid = casterGuid(aura)
+    if isOwnGuid(guid) then return ns.Debug("own buff, not thanked:", buff) end
+    if not guid then
+      local hidden = ns.issecret(aura.sourceUnit)
+      return auraWhy("nosrc" .. buff, buff .. (hidden and ": the game hides who cast it (secret)."
+        or ": no source (a world buff, or the game didn't say who cast it)."))
+    end
+  end
+  if dur and dur < 120 then
+    return auraWhy("short" .. buff, buff .. ": lasts under 2 minutes (a short effect, not a buff to thank for).")
+  end
+  -- dur nil / unknown (secret): still thank; the caster decides.
+  local g = src and giverFrom(src) or nil
+  if not g then
+    guid = guid or casterGuid(aura)
+    if isOwnGuid(guid) then return ns.Debug("own buff, not thanked:", buff) end
+    if guid then g = giverFromGuid(guid) end
+  end
+  if g then
+    collect(g, buff)
+  else
+    auraWhy("giver" .. buff, buff .. ": the giver (" .. (src or "by GUID") .. ") could not be read as another player.")
+  end
+end
+
+local function safeProcess(raw)
+  local ok, err = pcall(processAura, raw)
+  if not ok then ns.Debug("error reading a buff:", err) end
+end
+
+-- rescan(why): the update was unreadable: list the buffs now and look at the new ones.
+local function rescan(why)
+  local set, list = readHelpful()
+  if not set then
+    return auraWhy("noscan", "your buffs can't be listed right now (hidden by the game, usually in combat).")
+  end
+  local old = known
+  known = set
+  if not old then return end                      -- first look: it is the baseline
+  for _, e in ipairs(list) do
+    if not old[e.id] then
+      local data = e.data
+      if data == nil and e.get then
+        local ok, d = pcall(e.get, "player", e.id)
+        if ok then data = d end
+      end
+      ns.Debug("new buff found by a rescan (" .. why .. ")")
+      -- A listing can run long after the buffs were put on (the baseline was missed): when the
+      -- game says when this one started and that was a while ago, it is not a fresh buff.
+      local a = ns.plainTable(data)
+      local dur, exp = a and plainNum(a.duration), a and plainNum(a.expirationTime)
+      if dur and exp and dur > 0 and exp > 0 and ns.now() - (exp - dur) > 15 then
+        ns.Debug("not thanked: that buff is older than 15 s")
       else
-        -- dur nil / unknown (secret): still thank; the source decides.
-        local g = giverFrom(src)
-        if g then
-          collect(g, buff)
-        else
-          auraWhy("giver" .. buff, buff .. ": the giver (" .. src .. ") could not be read as another player.")
-        end
+        safeProcess(data)
       end
     end
+  end
+end
+
+ns.On("PLAYER_ENTERING_WORLD", function()
+  quietUntil = ns.now() + 5
+  ns.AuraBaseline()
+end)
+
+ns.On("UNIT_AURA", function(_, unit, info)
+  if plainStr(unit) ~= "player" then return end
+  local t = ns.now()
+  local tbl = ns.plainTable(info)
+  if tbl and plainBool(tbl.isFullUpdate) == true then
+    -- A full refresh after login / zoning: old buffs, not new ones (the 5 s login quiet
+    -- covers this too). Logged only in debug so it doesn't fill the log.
+    ns.AuraBaseline()
+    return ns.Debug("UNIT_AURA full update ignored")
+  end
+  if t < quietUntil then
+    ns.AuraBaseline()
+    return auraWhy("login", "ignored: within 5 s of login or a zone change.")
+  end
+  local added = tbl and ns.plainTable(tbl.addedAuras)
+  local removed = tbl and ns.plainTable(tbl.removedAuraInstanceIDs)
+  if removed and known then
+    for _, raw in ipairs(removed) do local id = plainNum(raw); if id then known[id] = nil end end
+  end
+  if not added then
+    -- addedAuras really absent: nothing new. Anything else (the whole update secret, or the
+    -- list itself secret): look at the player's buffs again.
+    if tbl and type(tbl.addedAuras) == "nil" then return end
+    return rescan("update unreadable")
+  end
+  local needScan = false
+  for _, raw in ipairs(added) do
+    local aura = ns.plainTable(raw)
+    local id = aura and plainNum(aura.auraInstanceID)
+    if aura then
+      safeProcess(aura)
+      if id and known then known[id] = true else needScan = needScan or id == nil end
+    else
+      needScan = true
+    end
+  end
+  if needScan or not known then
+    -- an aura we couldn't number (or no baseline yet): the buff list is the ground truth
+    if known then rescan("aura unreadable") else ns.AuraBaseline() end
   end
 end)
 

@@ -24,7 +24,7 @@ SOFTWARE.
 EXCEPTION: "ZYLBAR'S BLESSINGS"
 
 The text of the message lines in the "Zylbar's Blessings" mood set (in
-Data.lua) is Copyright (c) 2026 Zylbar, All Rights Reserved, and is NOT
+Sets.lua) is Copyright (c) 2026 Zylbar, All Rights Reserved, and is NOT
 covered by the MIT License above. It is included for use inside Merci only.
 Forks and copies of Merci must remove those lines or get written permission
 from the author.
