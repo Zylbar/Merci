@@ -597,6 +597,13 @@ local function readHelpful()
   return set, list
 end
 
+-- PlayerBuffList(): the player's buffs now as a list of { id = auraInstanceID, data or get }
+-- (nil when the game won't say). Used by Scan.lua to spot campfire auras (v0.6.2).
+function ns.PlayerBuffList()
+  local _, list = readHelpful()
+  return list
+end
+
 -- AuraBaseline(): "these are the buffs on me now"; whatever is added after this is new.
 function ns.AuraBaseline() known = (readHelpful()) end
 

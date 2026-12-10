@@ -35,10 +35,78 @@ function ns.Gate()
     local map = plainNum(try(C_Map and C_Map.GetBestMapForUnit, "player"))
     local city = map and ns.CITY_MAPS[map]
     if city and ns.Get("quietInCities") then return false, "in a city" end
-    if not city and ns.Get("quietAtInns") then return false, "at an inn" end
+    -- v0.6.2: on Forever a campfire (Welcoming Campfire / Camp Benefits) also makes you
+    -- rested, so "resting outside a city" is not the same as "at an inn". A campfire rest is
+    -- never an inn. Otherwise only a real inn (the innkeeper's subzone, or your hearthstone
+    -- is bound there) counts.
+    if not city and ns.Get("quietAtInns") and not ns.AtCampfire() and ns.AtInn() then return false, "at an inn" end
   end
   if not ns.PlatesOn() then return false, "friendly nameplates are off" end
   return true
+end
+
+-- ---------------------------------------------------------------------
+-- v0.6.2: campfire rest vs inn rest.
+-- ---------------------------------------------------------------------
+-- Spell ids on Forever 1.60.1 (from Daylight UI's Campfire.lua): Welcoming Campfire and
+-- Camp Benefits. Names are a fallback.
+ns.CAMPFIRE_SPELLS = { [1229739] = true, [1289723] = true, [1229741] = true }
+ns.CAMPFIRE_NAMES = { ["welcoming campfire"] = true, ["camp benefits"] = true, ["campfire nearby"] = true }
+
+local function auraSpellId(data)
+  return data and plainNum(data.spellId) or nil
+end
+
+-- AtCampfire(): true when a campfire aura is on you. Read from the player's buff list,
+-- secret-safely: an aura whose data is secret is skipped. Also true while Daylight UI's own
+-- campfire scene says you are sitting (Open.lua's ns.CampfireState).
+function ns.AtCampfire()
+  local list = ns.PlayerBuffList and ns.PlayerBuffList()
+  if list then
+    for _, e in ipairs(list) do
+      local data = e.data
+      if not data and e.get and e.id then data = ns.plainTable(try(e.get, "player", e.id)) end
+      data = ns.plainTable(data)
+      if data then
+        local sid = auraSpellId(data)
+        if sid and ns.CAMPFIRE_SPELLS[sid] then return true end
+        local name = plainStr(data.name)
+        if not name and sid then name = plainStr(try(C_Spell and C_Spell.GetSpellName, sid)) end
+        if name and ns.CAMPFIRE_NAMES[name:lower()] then return true end
+      end
+    end
+  end
+  if ns.CampfireState then
+    local st = ns.CampfireState()
+    if st == "sitting" or st == "resting" then return true end
+  end
+  return false
+end
+
+-- AtInn(): you are in an inn. Two independent signs, either is enough:
+--   * the subzone / minimap text says inn or tavern;
+--   * your hearthstone is bound to this subzone (an innkeeper binds it).
+-- If neither can be read, it is NOT an inn (so an unknown place never silences Merci).
+local function mentionsInn(t)
+  t = plainStr(t)
+  if not t then return false end
+  t = t:lower()
+  return t:find("inn", 1, true) ~= nil or t:find("tavern", 1, true) ~= nil
+end
+function ns.AtInn()
+  local sub = plainStr(try(GetSubZoneText))
+  local mini = plainStr(try(GetMinimapZoneText))
+  local zone = plainStr(try(GetZoneText))
+  if mentionsInn(sub) or mentionsInn(mini) then return true end
+  local home = plainStr(try(GetBindLocation))
+  if home and home ~= "" then
+    local h = home:lower()
+    -- the subzone only: a hearthstone bound in a whole zone (a city) says nothing about an inn
+    if (sub and sub ~= "" and sub:lower() == h) or (mini and mini ~= "" and mini:lower() == h) then
+      return true
+    end
+  end
+  return false
 end
 
 -- ---------------------------------------------------------------------

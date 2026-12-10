@@ -85,9 +85,16 @@ function ns.OpenBlocker(open)
   if open and ns.Get("enabled") == false then ns.Set("enabled", true); ns.Log("/merci: Merci was switched off (saved); switched it on.") end
   local on, why = ns.Gate()
   if on then return nil end
-  if why == "quiet" then return "Quiet is on (/merci wake ends it)" end
+  if why == "quiet" then return "Quiet is on: the Quiet button is running. /merci wake ends it" end
   if why == "friendly nameplates are off" then return nil end   -- the window shows a button to turn them on
-  return "Merci is " .. tostring(why)
+  local text = {
+    ["at an inn"] = "Merci is quiet: you're resting at an inn. Turn off 'Quiet at inns' in the options to see the list here",
+    ["in a city"] = "Merci is quiet: you're resting in a city. Turn off 'Quiet in cities' in the options to see the list here",
+    ["in a group"] = "Merci is off in a group or raid. Turn off 'Off in a group or raid' in the options to see the list here",
+    ["in an instance"] = "Merci is off inside instances. Turn off 'Off inside instances' in the options to see the list here",
+    ["dead"] = "you are dead or a ghost",
+  }
+  return text[why] or ("Merci is " .. tostring(why))
 end
 
 -- ---------------------------------------------------------------------

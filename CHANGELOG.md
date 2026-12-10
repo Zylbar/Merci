@@ -14,6 +14,9 @@
 - **`/merci reset`:** centers both windows, puts scale and opacity back to 100%, and clears the saved hidden flag, a saved "Merci is off" and a fade mode other than Always.
 - An explicit `/merci` lifts a saved "Merci is off", clears the saved hidden flag, brings an Opacity of 0% back to 100%, centers the window if its place is off the screen, and keeps Daylight UI's fade awake for 30 seconds (so the campfire scene can't keep it at alpha 0).
 
+- **"Quiet at inns" no longer treats a campfire as an inn.** On Forever a campfire (Welcoming Campfire, Camp Benefits) also makes you rested, and Merci counted any rest outside a city as an inn. If "Quiet at inns" was on, the list stayed hidden at a campfire, silently. Now a campfire rest is never an inn, and otherwise only a real inn counts (the subzone says inn or tavern, or your hearthstone is bound to this subzone).
+- When bare `/merci` can't show the list, it says why in chat, for example "Merci is quiet: you're resting at an inn. Turn off 'Quiet at inns' in the options to see the list here". It never overrides a quiet setting silently.
+
 ## 0.6.1 (2026-12-09): fixes from the first real-game log of 0.6.0
 
 - **Secret values:** Forever hides parts of buff data from addons. Merci tested one of those fields directly, which raised an error dozens of times an hour and made it miss some buffs. Every buff field is now read safely. When the game hides an update completely, Merci lists your buffs itself and finds the new one.

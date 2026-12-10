@@ -243,3 +243,8 @@ Found in a real Forever log of 0.6.0: `attempt to perform boolean test on field 
 - An explicit open: clears the saved hidden flag, lifts a saved `enabled = false`, sets an Opacity of 0% back to 100%, centers the window when its place is off the screen, and keeps the fade awake for 30 s (`ns.PanelWake`, used as the fade's `wake`).
 - `/merci reset`: centers both windows (DUI `ResetMover` when the mover owns them, then CENTER), scale and opacity 100%, clears hidden, enabled=false, fade modes.
 - Not proven: the real cause. Suspects that fit "restart did not fix it, /merci options and /merci log work": the saved hidden flag, a saved enabled=false, a saved Opacity 0%, a saved fade mode, and DUI's campfire hush (the log shows "Welcoming Campfire"). The new log line will show which.
+
+## v0.6.2, later still on Dec 10: campfire rest is not an inn
+
+- `ns.Gate` (Scan.lua): "at an inn" needed `IsResting()` outside a city and `quietAtInns`. On Forever campfires make you rested, so a campfire counted as an inn and the list stayed hidden with no message (bare `/merci` called `RefreshPanel` without `manual`, so the gate reason was never printed). Now: campfire aura on you (`ns.AtCampfire`: spell ids 1229739, 1289723, 1229741 or the names, read secret-safely from the player's buff list, plus Daylight UI's campfire scene state) means not an inn; otherwise an inn needs a sign (`ns.AtInn`: subzone/minimap text contains "inn"/"tavern", or the hearthstone bind equals the subzone). Unknown = not an inn.
+- Bare `/merci` (Open.lua) prints the gate reason in chat with what to change; quiet gates are never overridden.
