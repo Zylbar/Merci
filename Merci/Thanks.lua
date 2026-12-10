@@ -471,7 +471,7 @@ local function thank(g, buffs)
     return ns.Log("No thanks sent to", g.full .. ": the chosen sets have no line for them.")
   end
   if ns.IsQuiet and ns.IsQuiet() then
-    return ns.Log("Quiet: not thanking", g.full .. ".")
+    return auraWhy("quiet", "Quiet is on.")
   end
   if not ns.InAnyGroup() and enqueue(g, buffs) then return end
   local cd = (ns.Get("cooldown") or 10) * 60
@@ -539,6 +539,10 @@ local function collect(g, buff)
   if ns.ThanksOffInGroup() then
     -- nothing is sent, shown, queued or put on the cooldown; one debug note per zone
     return auraWhy("group", "in a party or raid, and 'Thank players while in a group' is off.")
+  end
+  if ns.IsQuiet and ns.IsQuiet() then
+    -- v0.6.4: Quiet stops thanks too, handled like the group-off case
+    return auraWhy("quiet", "Quiet is on.")
   end
   ns.Log(g.full, "buffed you with", buff .. ".")
   for _, w in ipairs(waiting) do

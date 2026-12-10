@@ -2,6 +2,8 @@
 
 ## Unreleased (0.6.4)
 
+- **Quiet also stops thanks.** While "Be quiet for XX minutes" is running, buffs on you are handled like the group-off case: no approval window, no whisper, Say or emote, no cooldown entry, nothing kept for later, and at most one [debug] note per zone. An approval window that is open when Quiet starts is closed and dropped unsent. When Quiet runs out, or bare `/merci` ends it early, thanks work normally again.
+
 - **New option "Thank players while in a group"** (Thanks page, off by default). While you are in a party or raid and it is off, Merci doesn't thank anyone who buffs you: no thanks window, no whisper, no Say or emote. It writes at most one [debug] note per zone, and those players are not put on the cooldown. When it is on, thanks in a group are sent automatically by whisper only: the approval window never appears in a group, even in Approved mode, and Say or emote are not used. Your saved Thanks mode and channel are not changed, and outside a group thanks work as you set them. A thanks already waiting in the approval window when you join a group is dropped unsent.
 - **Thanks window "Visible" dropdown.** "Fade out of combat" and "Fade in combat" are removed here too, as in the Buff window box. It now offers Always, Fade until mouseover and Only when something changes. A saved combat choice for either window becomes Always at login.
 
