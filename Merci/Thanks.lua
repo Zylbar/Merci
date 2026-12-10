@@ -11,7 +11,7 @@ if ns.off then return end
 local try, plainStr, plainNum, plainBool, isTrue = ns.try, ns.plainStr, ns.plainNum, ns.plainBool, ns.isTrue
 
 local queue = {}          -- givers waiting for a prompt: { giver..., buffs = { "Arcane Intellect" }, t }
-local lastThanked = {}    -- lastThanked[alias] = GetTime() when this person was thanked / dismissed
+local lastThanked = {}    -- lastThanked[alias] = GetTime() when this person was actually SENT a thanks (v0.6.2)
 local aliasOwner = {}     -- aliasOwner[alias] = the set of aliases that mean the same person
 local handled = {}        -- handled[item] = true once the prompt for it was sent or dismissed
 local lastPick            -- the template table used last (random never repeats it)
@@ -256,14 +256,17 @@ end
 
 -- SendAll(channel, giver, lines): whisper, guild and party may send every line without a
 -- click; the lines go out 1.5 s apart. Empty lines are never sent (v0.6.0 safety net).
+-- Returns true when the first line went out (v0.6.2), false when nothing could be sent.
 function ns.SendAll(channel, giver, lines)
   local keep = {}
   for _, line in ipairs(lines or {}) do if type(line) == "string" and line:find("%S") then keep[#keep + 1] = line end end
   lines = keep
+  local first = true
   for i, line in ipairs(lines) do
-    if i == 1 then ns.SendLine(channel, giver, line)
+    if i == 1 then first = ns.SendLine(channel, giver, line) ~= false
     else C_Timer.After((i - 1) * ns.LINE_DELAY, function() ns.SendLine(channel, giver, line) end) end
   end
+  return #lines > 0 and first      -- v0.6.2: false = nothing went out
 end
 
 -- ---------------------------------------------------------------------
@@ -384,11 +387,30 @@ local function markThanked(g)
   end
 end
 
--- ThankedAgo(g): seconds since this person was last thanked/dismissed, or nil.
+-- ThankedAgo(g): seconds since this person was last thanked (a thanks actually SENT), or nil.
 local function thankedAgo(g)
   local best
   for _, a in ipairs(aliases(g)) do
     local t = lastThanked[a]
+    if t and (not best or t > best) then best = t end
+  end
+  if best then return ns.now() - best end
+end
+
+-- v0.6.2: a thanks that was NOT sent (timed out, Skip, X, Escape) never starts the per-person
+-- cooldown. It only sets a short "just dismissed" guard (DISMISS_GUARD seconds), so the very
+-- same buff reported again a moment later by the game (an aura refresh, a rescan) can't bring
+-- the box straight back. A real new buff after that is offered again.
+ns.DISMISS_GUARD = 5
+local dismissedAt = {}
+local function markDismissed(g)
+  local t = ns.now()
+  for _, a in ipairs(aliases(g)) do dismissedAt[a] = t end
+end
+local function dismissedAgo(g)
+  local best
+  for _, a in ipairs(aliases(g)) do
+    local t = dismissedAt[a]
     if t and (not best or t > best) then best = t end
   end
   if best then return ns.now() - best end
@@ -412,13 +434,23 @@ local function joinBuffs(list)
   return table.concat(list, ", ", 1, #list - 1) .. " and " .. list[#list]
 end
 
+-- enqueue(g, buffs): this person already has a thanks waiting (prompt on screen or queued, not
+-- sent yet): the new buffs join that thanks instead of stacking a second prompt (req 32).
+-- v0.6.2: no time limit any more. The queue only holds thanks that are still waiting, and a
+-- thanks that timed out or was dismissed has left it.
 local function enqueue(g, buffs)
   for _, q in ipairs(queue) do
-    if samePerson(q.giver, g) and ns.now() - q.t <= ns.MERGE_SECONDS then
-      -- Several buffs from one person in a short time: one prompt (req 32).
-      for _, buff in ipairs(buffs) do table.insert(q.buffs, buff) end
-      q.dirty = true      -- the prompt re-fills {buff} if no line was sent yet
-      if ns.RefreshPrompt then ns.RefreshPrompt() end
+    if not handled[q] and samePerson(q.giver, g) then
+      local added = false
+      for _, buff in ipairs(buffs) do
+        local seen = false
+        for _, have in ipairs(q.buffs) do if have == buff then seen = true end end
+        if not seen then table.insert(q.buffs, buff); added = true end
+      end
+      if added then
+        q.dirty = true      -- the prompt re-fills {buff} if no line was sent yet
+        if ns.RefreshPrompt then ns.RefreshPrompt() end
+      end
       return true
     end
   end
@@ -446,7 +478,11 @@ local function thank(g, buffs)
   if ago and ago < cd then
     return ns.Debug("Thanks cooldown for", g.full)
   end
-  markThanked(g)
+  -- v0.6.2: the cooldown starts only when a thanks is actually SENT (below, or from the prompt).
+  local dago = dismissedAgo(g)
+  if dago and dago < ns.DISMISS_GUARD then
+    return ns.Debug("Thanks for", g.full, "was just dismissed: not offering it again at once.")
+  end
   local item = { key = g.key, giver = g, buffs = buffs, t = ns.now(), channel = ns.Get("channel") }
   -- Automatic mode: whisper, guild and party go out at once. Say and emote need a click.
   local channel = item.channel
@@ -454,7 +490,10 @@ local function thank(g, buffs)
     local i = pickIndex(pool)
     if i then
       lastPick = pool[i].t
-      ns.SendAll(channel, g, ns.Lines(pool[i].t, g, joinBuffs(buffs)))
+      if ns.SendAll(channel, g, ns.Lines(pool[i].t, g, joinBuffs(buffs))) == false then
+        return ns.Log("Couldn't send the thanks to", g.full .. ": not sent, no cooldown.")
+      end
+      markThanked(g)                                  -- v0.6.2: sent, so the cooldown starts now
       ns.Log("Thanked", g.full, "automatically (" .. ns.CHANNEL_LABEL[channel] .. ", " .. pool[i].set .. ").")
       if ns.FadeWake then ns.FadeWake("panel") end    -- v0.6.0: the list shows for a moment
       return
@@ -745,6 +784,9 @@ local function choose(item, step)
   end
   local e = P.index and P.list[P.index]
   P.lines = e and ns.Lines(e.t, item.giver, buffText(item)) or {}
+  if item.preview and #P.lines == 0 then
+    P.lines = { "This is how a thanks looks. Nothing is sent from a preview." }
+  end
   P.lineAt = 1
 end
 
@@ -758,14 +800,16 @@ local function build()
   inner:SetAllPoints(f)
   inner:EnableMouse(true)
   P.inner = inner
-  ns.Skin(inner, { window = true })
+  ns.LookSkin("thanks", inner, { window = true })   -- v0.6.2: background / border from the Look page
   P.title = ns.Text(inner, "head", "LEFT")
   P.title:SetPoint("TOPLEFT", 12, -10)
   P.title:SetPoint("RIGHT", f, "RIGHT", -34, 0)
   P.title:SetWordWrap(false)
+  ns.LookText("thanks", P.title, "head")
   P.sub = ns.Text(inner, "small", "LEFT")
   P.sub:SetPoint("TOPLEFT", 12, -28)
   P.sub:SetPoint("RIGHT", f, "RIGHT", -12, 0)
+  ns.LookText("thanks", P.sub, "small")
   local close = ns.Close(inner, function() ns.SkipPrompt() end)
   close:SetPoint("TOPRIGHT", -6, -6)
   P.preview = ns.Text(inner, "body", "LEFT")
@@ -774,6 +818,7 @@ local function build()
   P.preview:SetHeight(64)
   P.preview:SetJustifyV("TOP")
   P.preview:SetWordWrap(true)
+  ns.LookText("thanks", P.preview, "body")
 
   local prev = ns.Button(inner, "<", 20); prev:SetWidth(24)
   prev:SetPoint("BOTTOMLEFT", 12, 40)
@@ -783,6 +828,7 @@ local function build()
   nxt:SetScript("OnClick", function() local it = current(); if it then choose(it, 1); ns.RefreshPrompt() end end)
   P.count = ns.Text(inner, "small", "LEFT")
   P.count:SetPoint("LEFT", nxt, "RIGHT", 6, 0)
+  ns.LookText("thanks", P.count, "small")
 
   -- Channel for this prompt: click to step through them.
   P.chan = ns.Button(inner, "Whisper", 20); P.chan:SetWidth(80)
@@ -815,16 +861,21 @@ local function build()
   bb.label = ns.Text(bb, "body", "CENTER")
   bb.label:SetPoint("CENTER")
   bb.label:SetText("Buff Back")
+  ns.LookText("thanks", bb.label, "body")
   bb:SetScript("PreClick", function(self)
     pcall(function()
       local it, b = current(), ns.CurrentBuff()
-      if InCombatLockdown() or not (it and b) then return end
+      if InCombatLockdown() or not (it and b) or it.preview then return end
       ns.ArmMacro(self, it.giver.full, b.name)
       ns.pending = { key = it.giver.key, guid = it.giver.guid, full = it.giver.full, name = it.giver.name, t = ns.now(), spell = b.name }
       if ns.WatchResult then ns.WatchResult(ns.pending) end
     end)
   end)
-  bb:SetScript("PostClick", function() ns.Log("Buff Back on", (current() and current().giver.full) or "?") end)
+  bb:SetScript("PostClick", function()
+    local it = current()
+    if it and it.preview then return end
+    ns.Log("Buff Back on", (it and it.giver.full) or "?")
+  end)
   P.buffBack = bb
 
   local skip = ns.Button(inner, "Skip", 24); skip:SetWidth(60)
@@ -834,8 +885,9 @@ local function build()
   local placed = false
   if ns.me and ns.me.RegisterMover then
     placed = ns.try(ns.me.RegisterMover, f, "thanks", "Merci: thanks prompt",
-      { "CENTER", UIParent, "CENTER", 0, 200 }, { page = "Merci.thanks" }) == true
+      { "CENTER", UIParent, "CENTER", 0, 200 }, { page = "Merci.look" }) == true
   end
+  ns.moverPlaced.thanks = placed
   if not placed then
     local p = ns.db().pos.thanks
     if p then f:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else f:SetPoint("CENTER", 0, 200) end
@@ -866,6 +918,7 @@ local function build()
   f:Show()          -- the outer window stays up (invisible); the child holds everything
   inner:Hide()
   prompt = f
+  if ns.ApplyLook then pcall(ns.ApplyLook, "thanks", false, true) end   -- v0.6.2: fonts, scale, background
 end
 
 -- ShowInner / HideInner: the visible part of the prompt.
@@ -888,7 +941,7 @@ function ns.RefreshPrompt()
   if not it then hideInner(); return end
   local g = it.giver
   P.title:SetText(g.full .. " buffed you")
-  P.title:SetTextColor(ns.ClassColor(g.class))
+  P.title:SetTextColor(ns.NameColor("thanks", g.class))
   local more = #queue > 1 and ("   (+" .. (#queue - 1) .. " more)") or ""
   P.sub:SetText(buffText(it) .. (g.level and ("  ·  level " .. g.level) or "") .. more)
   if not P.lines or P.item ~= it then
@@ -918,7 +971,7 @@ function ns.RefreshPrompt()
   ns.SetButtonText(P.send, ok and label or why)
   P.send:SetAlpha(ok and #P.lines > 0 and 1 or 0.5)
   local b = ns.CurrentBuff()
-  if b and g.full then
+  if b and g.full and not it.preview then
     ns.ArmMacro(P.buffBack, g.full, b.name)
     P.buffBack.label:SetText("Buff Back")
     P.buffBack:SetAlpha(1)
@@ -929,6 +982,25 @@ function ns.RefreshPrompt()
   showInner()
   -- v0.6.0: the shown thanks starts its own Timeout countdown (once, the first time it shows)
   if ns.TimeoutStart then ns.TimeoutStart(it) end
+end
+
+-- PreviewPrompt(): the Look page's Preview button. A sample thanks goes into the box (never
+-- sent, no cooldown, no Buff Back macro). It waits behind real thanks: those come first.
+function ns.PreviewPrompt()
+  if InCombatLockdown() then ns.Print("can't preview in combat."); return false end
+  if #queue > 0 then
+    if queue[1].preview then ns.RefreshPrompt(); return true end
+    ns.Print("a real thanks is waiting in the box; answer it first.")
+    return false
+  end
+  local g = {}
+  for k, v in pairs(ns.SAMPLE_GIVER) do g[k] = v end
+  g.name, g.full = "Sample", "Sample Player"
+  local b = ns.CurrentBuff()
+  table.insert(queue, { key = "preview", giver = g, buffs = { b and b.name or "Arcane Intellect" }, t = ns.now(),
+    channel = ns.Get("channel"), preview = true })
+  ns.ShowPrompt()
+  return true
 end
 
 function ns.ShowPrompt()
@@ -952,8 +1024,9 @@ end
 -- need a click. A click (arrows, channel, Send) does not restart it.
 -- Pauses: while the box is hidden in combat, and while the mouse is over the box. It resumes
 -- where it stopped.
--- Timed out = dismissed: the person counts as thanked, so their cooldown starts and the same
--- buff can't bring the box back.
+-- Timed out = dismissed, NOT sent (v0.6.2): the person is not counted as thanked, so no
+-- cooldown starts and their next buff is offered again. Only a short guard (DISMISS_GUARD)
+-- keeps the very same buff, reported twice by the game, from bringing the box straight back.
 -- ---------------------------------------------------------------------
 local TIMER_STEP = 0.25
 local timer
@@ -1016,22 +1089,22 @@ end
 -- For the tests: how long the shown thanks has left (nil = not started).
 ns.TimeoutLeft = function() local it = current(); return it and it.left end
 
--- finishItem(it): this giver's thanks is over (sent, or dismissed with X / Skip / Escape).
--- It leaves the queue, is marked handled, and its cooldown starts now, so the same buff
--- reported again by the game can't bring the prompt back.
-local function finishItem(it)
+-- finishItem(it, sent): this giver's thanks is over. It leaves the queue and is marked handled.
+-- sent = true (a line went out): the cooldown starts now. Otherwise (X / Skip / Escape /
+-- timeout) no cooldown starts, only the short DISMISS_GUARD (v0.6.2).
+local function finishItem(it, sent)
   for i, q in ipairs(queue) do if q == it then table.remove(queue, i); break end end
   handled[it] = true
-  markThanked(it.giver)
+  if sent or it.sent then markThanked(it.giver) else markDismissed(it.giver) end
   if P.item == it then P.item, P.lines = nil, nil end
 end
 local function dropHandled()
   for i = #queue, 1, -1 do if handled[queue[i]] then table.remove(queue, i) end end
 end
 
-local function nextItem()
+local function nextItem(sent)
   local it = current()
-  if it then finishItem(it) end
+  if it then finishItem(it, sent) end
   dropHandled()
   P.item, P.lines = nil, nil
   ns.RefreshPrompt()
@@ -1061,18 +1134,27 @@ function ns.ResumeThanks() end
 function ns.SendFromPrompt()
   local it = current()
   if not it or #P.lines == 0 then return end
+  if it.preview then                       -- v0.6.2: a sample never sends anything
+    ns.Debug("Preview thanks closed: nothing sent.")
+    return nextItem(false)
+  end
   local ok, why = ns.CanSend(it.channel, it.giver)
   if not ok then return ns.Print("can't send:", why) end
   if P.index then lastPick = P.list[P.index].t end
   if ns.CHANNEL_NEEDS_CLICK[it.channel] then
-    ns.SendLine(it.channel, it.giver, P.lines[P.lineAt])
+    if ns.SendLine(it.channel, it.giver, P.lines[P.lineAt]) ~= false then
+      it.sent = true; markThanked(it.giver)       -- v0.6.2: a line went out: the cooldown starts
+    end
     P.lineAt = P.lineAt + 1
     if P.lineAt <= #P.lines then return ns.RefreshPrompt() end
   else
-    ns.SendAll(it.channel, it.giver, P.lines)
+    if ns.SendAll(it.channel, it.giver, P.lines) == false then
+      return ns.Print("couldn't send the thanks. It stays in the box; Skip drops it.")
+    end
+    markThanked(it.giver)
   end
   ns.Log("Thanked", it.giver.full, "(" .. ns.CHANNEL_LABEL[it.channel] .. ").")
-  nextItem()
+  nextItem(true)
 end
 
 ns.On("PLAYER_REGEN_ENABLED", function()

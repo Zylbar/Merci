@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.2 (2026-12-10): a thanks that wasn't sent doesn't start the cooldown, and a Look page
+
+- **Cooldown fix:** the "don't thank the same person again for N minutes" cooldown now starts only when a thanks is actually sent. A thanks that times out, or that you skip or close, no longer blocks that person's next buff; they are offered again. (A 5-second guard stops the very same buff, reported twice by the game, from bringing the box straight back.) Several buffs from one person while their thanks is still waiting join that one thanks instead of stacking boxes.
+- **New "Look" page** under Plugins > Merci, laid out like Daylight UI's own pages (for example Extras > Loot feed): a tab for the **Merci window** and one for the **Thanks window**, each with cards for **Timing**, **Size**, **Text** and **Background and border**, and a Preview button. Daylight UI supplies the tab row, the Reset page button and the card layout.
+  - **Timing:** the opacity and fade settings, moved here from the Buffing page (the thanks window's opacity from the Thanks page).
+  - **Size:** Scale for each window; for the Merci window also **Max shown** (moved here from Buffing), **Grow direction** (first player at the top or at the bottom) and **Flip left/right**.
+  - **Text:** **Font** (Daylight UI's font list), **Text size**, and **Name color** (class color or white).
+  - **Background and border:** a **Background** switch and Daylight UI's own rows: Use Daylight UI global style, border, border glow, background opacity. With an older Daylight UI that lacks them, a plain Background opacity slider instead.
+  - Without Daylight UI the same settings are on Merci's own page in the game's AddOns options, minus the font list, border and glow.
+
 ## 0.6.1 (2026-12-09): fixes from the first real-game log of 0.6.0
 
 - **Secret values:** Forever hides parts of buff data from addons. Merci tested one of those fields directly, which raised an error dozens of times an hour and made it miss some buffs. Every buff field is now read safely. When the game hides an update completely, Merci lists your buffs itself and finds the new one.

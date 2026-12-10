@@ -9,7 +9,7 @@ local ADDON, ns = ...
 
 ns.ADDON = ADDON
 ns.NAME = "Merci"                -- our plugin and module name inside Daylight UI
-ns.VERSION = "0.6.1"
+ns.VERSION = "0.6.2"
 
 -- ---------------------------------------------------------------------
 -- Daylight UI. Merci is a DUI plugin, but if DUI's API is missing or a
@@ -122,11 +122,20 @@ end)
 function ns.Skin(frame, opts)
   if ns.API and ns.API.Skin then
     if pcall(ns.API.Skin, frame, opts or {}) then return true end
+    -- v0.6.2: a Daylight UI that can't take our own look table still skins the frame.
+    if opts and opts.look then
+      local plain = {}
+      for k, v in pairs(opts) do if k ~= "look" then plain[k] = v end end
+      if pcall(ns.API.Skin, frame, plain) then return true end
+    end
   end
   -- Fallback: a dark backdrop. BackdropTemplate frames have SetBackdrop.
   if frame.SetBackdrop then
+    local alpha = 0.9
+    if opts and type(opts.bgAlpha) == "number" then alpha = opts.bgAlpha end    -- v0.6.2: Background opacity
+    if opts and opts.noBackground then alpha = 0 end                             -- v0.6.2: Background off
     frame:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
-    frame:SetBackdropColor(0.06, 0.06, 0.09, 0.9)
+    frame:SetBackdropColor(0.06, 0.06, 0.09, alpha)
     frame:SetBackdropBorderColor(0.35, 0.35, 0.42, 1)
   end
   return false

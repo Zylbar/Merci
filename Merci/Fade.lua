@@ -34,9 +34,9 @@ local wakeUntil = { panel = 0 }
 ns.fadeJoined = false
 
 -- FadeWake(area): something in that window changed; show it for a moment.
-function ns.FadeWake(area)
+function ns.FadeWake(area, seconds)
   if wakeUntil[area] == nil then return end
-  wakeUntil[area] = ns.now() + ns.WAKE_SECONDS
+  wakeUntil[area] = math.max(wakeUntil[area], ns.now() + (seconds or ns.WAKE_SECONDS))   -- v0.6.2: optional length (Preview)
 end
 function ns.FadeAwake(area) return ns.now() < (wakeUntil[area] or 0) end
 

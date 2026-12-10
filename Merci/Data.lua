@@ -383,10 +383,26 @@ ns.PANEL_DEFAULT = { "RIGHT", UIParent, "RIGHT", -130, -30 }
 local skip, dnt = {}, {}
 for _, c in ipairs(ns.CLASSES) do skip[c] = false; dnt[c] = false end
 
+-- v0.6.2: Daylight UI's own "look" settings for a window (Use Daylight UI global style, border,
+-- border glow, background opacity...). They exist only with a Daylight UI that has the
+-- Style.LookDefaults and Options.LookRows helpers its own windows use (they are not part of
+-- the promised plugin API, so every use is guarded). Without them Merci uses plain settings.
+local function lookDefaults()
+  local D = ns.DUI
+  if not (D and type(D.Style) == "table" and type(D.Style.LookDefaults) == "function"
+      and type(D.Style.LookOf) == "function" and type(D.Options) == "table" and type(D.Options.LookRows) == "function") then
+    return nil
+  end
+  local ok, t = pcall(D.Style.LookDefaults)
+  if ok and type(t) == "table" then return t end
+end
+local PANEL_LOOK, THANKS_LOOK = lookDefaults(), lookDefaults()
+ns.HAS_LOOK = PANEL_LOOK ~= nil and THANKS_LOOK ~= nil
+
 ns.DEFAULTS = {
   enabled = true,
   buff = "auto",            -- "auto" = the first buff of your class that you know
-  listSize = 4,             -- 1..5 rows in the popup
+  listSize = 4,             -- 1..5 rows in the popup (v0.6.2: "Max shown", on the Look page)
   debug = false,
   minLevel = 10,            -- decided Dec 8: below 10, real players are in starting zones
   maxAbove = 60,            -- skip targets more than N levels above you (60 = no limit; v0.3, was 5)
@@ -414,6 +430,23 @@ ns.DEFAULTS = {
   -- Without Daylight UI only `opacity` is used.
   fadePanel  = { opacity = 1, mode = "never", alpha = 0, mouseover = true, target = false, targetEnemy = false, delay = 4.5 },
   fadeThanks = { opacity = 1, mode = "never", alpha = 0, mouseover = true, target = false, targetEnemy = false, delay = 4.5 },
+  -- v0.6.2: the Look page. panel* = the buff list, thanks* = the thanks window.
+  panelScale = 1,            -- 0.5..2
+  panelGrow = "down",        -- "down": first person at the top | "up": first person at the bottom
+  panelFlip = false,         -- mirror the rows left/right
+  panelFont = "general",     -- a Daylight UI font key; "general" follows the player's font
+  panelTextSize = 13,        -- body text size; the other texts move with it
+  panelNameColor = "class",  -- "class" | "white"
+  panelBg = true,            -- background on / off
+  panelBgAlpha = 0.9,        -- background opacity (used without Daylight UI's look settings)
+  panelLook = PANEL_LOOK,    -- Daylight UI's look table (nil without it)
+  thanksScale = 1,
+  thanksFont = "general",
+  thanksTextSize = 13,
+  thanksNameColor = "class",
+  thanksBg = true,
+  thanksBgAlpha = 0.9,
+  thanksLook = THANKS_LOOK,
 }
 
 -- Spell ids that are only noise at login (proven Dec 8): never logged.

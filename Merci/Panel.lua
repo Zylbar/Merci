@@ -223,7 +223,7 @@ local function makeRow(i)
   local b = CreateFrame("Button", "MerciRow" .. i, panel, "SecureActionButtonTemplate")
   b.index = i
   b:SetHeight(ROW_H)
-  b:SetPoint("TOPLEFT", panel, "TOPLEFT", 8, -(HEAD_H + (i - 1) * ROW_H))
+  b:SetPoint("TOPLEFT", panel, "TOPLEFT", 8, -(HEAD_H + (i - 1) * ROW_H))   -- v0.6.2: layoutRows() places them
   b:SetPoint("RIGHT", panel, "RIGHT", -8, 0)
   b:RegisterForClicks("LeftButtonUp")   -- v0.4.5: left only; right-click does nothing
   b:SetAttribute("useOnKeyDown", false)
@@ -245,6 +245,8 @@ local function makeRow(i)
   b.lvl = ns.Text(b, "small", "RIGHT")
   b.lvl:SetPoint("RIGHT", -6, 0)
   b.lvl:SetWidth(46)
+  -- v0.6.2: the Look page's text settings reach these texts.
+  ns.LookText("panel", b.name, "body"); ns.LookText("panel", b.tag, "small"); ns.LookText("panel", b.lvl, "small")
   b:SetScript("PreClick", rowPreClick)
   b:SetScript("PostClick", function(self, button)
     -- The secure click has run. If it was a real cast, lock the whole list for a moment.
@@ -308,7 +310,7 @@ local function build()
   panel:SetSize(WIDTH, HEAD_H + ROW_H + FOOT_H)
   panel:SetFrameStrata("MEDIUM")
   panel:SetClampedToScreen(true)
-  ns.Skin(panel, { window = true })
+  ns.LookSkin("panel", panel, { window = true })    -- v0.6.2: background / border from the Look page
 
   panel:EnableMouse(true)
   panel:SetScript("OnLeave", function() ns.PanelLeft() end)
@@ -364,6 +366,7 @@ local function build()
   title:SetText("Merci")
   title:SetTextColor(ns.Accent())
   panel.title = title
+  ns.LookText("panel", title, "head")
   -- v0.4.2: the buff's name on its own line under the header row (the header has "Merci" on
   -- the left and Rescan on the right), so long names like "Power Word: Fortitude" fit.
   local buffName = ns.Text(panel, "small", "LEFT")
@@ -371,11 +374,13 @@ local function build()
   buffName:SetPoint("RIGHT", panel, "RIGHT", -10, 0)
   buffName:SetWordWrap(false)
   panel.buffName = buffName
+  ns.LookText("panel", buffName, "small")
 
   status = ns.Text(panel, "small", "LEFT")
   status:SetPoint("TOPLEFT", 10, -40)
   status:SetPoint("RIGHT", panel, "RIGHT", -30, 0)
   status:SetWordWrap(false)
+  ns.LookText("panel", status, "small")
   local close = ns.Close(panel, function() ns.SetShown(false) end)
   close:SetPoint("TOPRIGHT", -6, -6)
 
@@ -427,9 +432,10 @@ local function build()
   local placed = false
   if ns.me and ns.me.RegisterMover then
     placed = ns.try(ns.me.RegisterMover, panel, "panel", "Merci: buff list",
-      ns.PANEL_DEFAULT, { page = "Merci.buffing" }) == true
+      ns.PANEL_DEFAULT, { page = "Merci.look" }) == true
   end
   moverPlaced = placed
+  ns.moverPlaced.panel = placed
   local own = ns.db().pos.panel
   if placed then
     -- Only when DUI can't save a Ctrl+drag (no me.SaveMover) do we put our own saved spot back.
@@ -462,12 +468,71 @@ local function build()
   end)
 
   panel:Hide()
+  if ns.ApplyLook then pcall(ns.ApplyLook, "panel", false, true) end   -- v0.6.2: fonts, scale, background
 end
 
 -- ---------------------------------------------------------------------
 -- Drawing
 -- ---------------------------------------------------------------------
-local function paintRows(b, size)
+-- v0.6.2: layoutRows(used): where each row sits and which way round its pieces are.
+--   Grow direction down: the first person is the top row. Up: the first person is the bottom
+--   row (the rows in use are stacked against the footer).
+--   Flip left/right: the range dot, name, check mark and level swap sides.
+-- Rows are secure buttons: out of combat only (RefreshPanel never runs in combat).
+local function layoutRows(used)
+  if InCombatLockdown() or not panel then return end
+  local up = ns.Get("panelGrow") == "up"
+  local flip = ns.Get("panelFlip") == true
+  used = math.max(1, used or 1)
+  for i = 1, 5 do
+    local r = rows[i]
+    if r then
+      local slot = (up and i <= used) and (used - i + 1) or i
+      local sig = (flip and "f" or "n") .. slot
+      if r._merciLay ~= sig then
+        r._merciLay = sig
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", panel, "TOPLEFT", 8, -(HEAD_H + (slot - 1) * ROW_H))
+        r:SetPoint("RIGHT", panel, "RIGHT", -8, 0)
+        r.dot:ClearAllPoints(); r.name:ClearAllPoints(); r.tag:ClearAllPoints(); r.lvl:ClearAllPoints()
+        if flip then
+          r.dot:SetPoint("RIGHT", -6, 0)
+          r.name:SetPoint("RIGHT", -20, 0)
+          r.name:SetPoint("LEFT", r, "LEFT", 92, 0)
+          r.name:SetJustifyH("RIGHT")
+          r.tag:SetPoint("LEFT", 56, 0); r.tag:SetJustifyH("LEFT")
+          r.lvl:SetPoint("LEFT", 6, 0); r.lvl:SetJustifyH("LEFT")
+        else
+          r.dot:SetPoint("LEFT", 6, 0)
+          r.name:SetPoint("LEFT", 20, 0)
+          r.name:SetPoint("RIGHT", r, "RIGHT", -92, 0)
+          r.name:SetJustifyH("LEFT")
+          r.tag:SetPoint("RIGHT", -56, 0); r.tag:SetJustifyH("RIGHT")
+          r.lvl:SetPoint("RIGHT", -6, 0); r.lvl:SetJustifyH("RIGHT")
+        end
+      end
+    end
+  end
+end
+
+-- v0.6.2: Preview (Look page). Sample people on the rows for a few seconds. The rows get no
+-- macro (nothing can be cast from them) and the real list is not touched.
+local previewUntil = 0
+function ns.PanelPreviewing() return ns.now() < previewUntil end
+local PREVIEW_PEOPLE = {
+  { full = "Aelia Brightwater", class = "PRIEST", level = 42, inRange = true, has = false, key = "preview1" },
+  { full = "Bram Stonefist", class = "WARRIOR", level = 38, inRange = true, has = false, key = "preview2" },
+  { full = "Cora Windrunner", class = "HUNTER", level = 51, inRange = true, has = true, key = "preview3" },
+  { full = "Dain Ironvale", class = "PALADIN", level = 33, inRange = false, has = false, key = "preview4" },
+  { full = "Elia Moonwhisper", class = "DRUID", level = 29, inRange = true, has = false, key = "preview5" },
+}
+local function previewSlots()
+  local out = {}
+  for i, p in ipairs(PREVIEW_PEOPLE) do out[i] = p end
+  return out
+end
+
+local function paintRows(b, size, preview)
   local GOOD, BAD, OFF = ns.Color("GOOD"), ns.Color("BAD"), ns.Color("OFF")
   local last = 0
   for i = 1, 5 do
@@ -475,7 +540,7 @@ local function paintRows(b, size)
     if s and i <= size then
       last = i
       r.name:SetText(s.full)
-      r.name:SetTextColor(ns.ClassColor(s.class))
+      r.name:SetTextColor(ns.NameColor("panel", s.class))
       r.lvl:SetText("L" .. ns.show(s.level))
       local c = (s.inRange == true and GOOD) or (s.inRange == false and BAD) or OFF
       r.dot:SetColorTexture(c[1], c[2], c[3], 1)
@@ -487,7 +552,9 @@ local function paintRows(b, size)
       -- so a click does nothing (PreClick then flashes the row and logs). Already has the
       -- main buff but not the Shift-click buff (v0.4.5): dimmed, plain left does nothing,
       -- Shift + left casts the alternate.
-      if s.inRange ~= false and (s.miss or 0) == 0 and not ns.ListLocked() then
+      if preview then
+        ns.ArmMacro(r, nil, nil)          -- a sample: nothing to cast
+      elseif s.inRange ~= false and (s.miss or 0) == 0 and not ns.ListLocked() then
         local plain, shiftSpell = rowSpells(s, b)
         if plain or shiftSpell then ns.ArmMacro(r, s.full, plain, shiftSpell) else ns.ArmMacro(r, nil, nil) end
       else
@@ -585,6 +652,26 @@ function ns.RefreshPanel(force, manual)
   if not panel or InCombatLockdown() then return end
   local hold = (force ~= true) and hovering()
   local ok, err = pcall(function()
+    -- v0.6.2: the Look page's Preview: samples on the rows for a few seconds.
+    if ns.PanelPreviewing() then
+      local b = ns.CurrentBuff()
+      panel.title:SetText("Merci")
+      setBuffName(b and b.name or "Your buff")
+      platesBtn:SetShown(false)
+      local saved = ns.slots
+      ns.slots = previewSlots()
+      local size = math.max(1, math.min(5, ns.Get("listSize") or 4))
+      local pok, used = pcall(paintRows, b or {}, size, true)
+      ns.slots = saved
+      if not pok then error(used) end
+      setStatus("Preview: samples, nothing here casts.", ns.Color("WARN"))
+      ns.SetButtonText(quietBtn, "Quiet " .. (ns.Get("quietMinutes") or 5) .. " min")
+      layoutRows(used)
+      local ph = HEAD_H + math.max(used, 1) * ROW_H + FOOT_H
+      if panel._merciHeight ~= ph then panel._merciHeight = ph; panel:SetHeight(ph) end
+      if not panel:IsShown() then panel:Show() end
+      return
+    end
     local on, why = ns.Gate()
     local b = ns.CurrentBuff()
     local userWants = not ns.db().hidden
@@ -632,6 +719,7 @@ function ns.RefreshPanel(force, manual)
     end
     if ns.IsQuiet() then ns.SetButtonText(quietBtn, "Wake")
     else ns.SetButtonText(quietBtn, "Quiet " .. (ns.Get("quietMinutes") or 5) .. " min") end
+    layoutRows(used)
     local h = HEAD_H + math.max(used, 1) * ROW_H + FOOT_H
     if panel._merciHeight ~= h then panel._merciHeight = h; panel:SetHeight(h) end
     if not panel:IsShown() then panel:Show() end
@@ -640,6 +728,17 @@ function ns.RefreshPanel(force, manual)
     lastPanelError = err
     ns.Log("panel error:", err)   -- always in the log (v0.3): a silent error here leaves the list empty
   end
+end
+
+-- PreviewPanel(seconds): the Look page's Preview button.
+function ns.PreviewPanel(seconds)
+  seconds = tonumber(seconds) or 8
+  if InCombatLockdown() then ns.Print("can't preview in combat."); return false end
+  previewUntil = ns.now() + seconds
+  if ns.FadeWake then ns.FadeWake("panel", seconds + 1) end       -- shown, even if its fade would hide it
+  ns.RefreshPanel(true)
+  C_Timer.After(seconds + 0.2, function() ns.RefreshPanel(true) end)
+  return true
 end
 
 function ns.Quiet(minutes)

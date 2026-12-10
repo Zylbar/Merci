@@ -5,6 +5,8 @@ Merci is a Daylight UI plugin for World of Warcraft: Forever (client 1.60.1). It
 - **Buffing:** a small movable window lists nearby friendly players who are missing your buff. One click on a name buffs them, and your previous target comes right back.
 - **Thanks:** when someone buffs you, Merci picks a thank-you line from the mood sets you chose and whispers it to them, either automatically or after you approve it.
 
+- **Look:** a page in Daylight UI's own style with a tab for each window: scale, font, text size, name color, background and border (including Daylight UI's global style and border glow), max rows, grow direction and flip, fade, and a Preview button.
+
 **Requires [Daylight UI](https://www.curseforge.com/wow/addons/daylightui).**
 
 ## Install

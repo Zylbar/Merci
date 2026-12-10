@@ -1,4 +1,4 @@
-# Merci: Requirements Summary (Draft 0.15, Dec 9, 2026; addon 0.6.0, the "1.1" features)
+# Merci: Requirements Summary (Draft 0.16, Dec 10, 2026; addon 0.6.2)
 
 A DaylightUI plugin for World of Warcraft: Forever (client 1.60.1) that helps you buff strangers you pass and thank people who buff you.
 
@@ -308,3 +308,6 @@ The feature freeze is lifted for these two features only. Release number 0.6.0 (
 113. [decided] Applies to every thanks waiting in the box: Approved mode, and Say/emote thanks, which always need a click.
 114. Moving the slider while a thanks is shown restarts that countdown with the new value.
 115. [decided] **The prompt no longer joins Daylight UI's fade.** The box is only on screen while a thanks waits, and the Timeout decides when that ends, so a fade for the prompt would either fade a waiting thanks or have nothing to fade. The prompt keeps only its **Opacity** slider ("Opacity (thanks prompt)" group on the Thanks page), applied by Merci with or without Daylight UI. The buff list keeps its full "Opacity & fade" group. (Replaces the prompt part of item 91 and the prompt wake in item 93.)
+116. [decided, Dec 10, addon 0.6.2] **Replaces item 111:** a thanks that times out, or is skipped, closed with the X or dismissed with Escape, was **not sent**, so the person does not count as thanked. **Only a thanks that is actually sent starts the per-person cooldown** (Automatic: when the line goes out; Approved: on Send; Say/emote: at the first line sent). A short 5-second guard stops the same buff, reported twice by the game, from bringing the box straight back. Repeat buffs from a person whose thanks is still waiting join that thanks (no stacked boxes).
+117. [decided] **A "Look" page** (Plugins > Merci) in the style of Daylight UI's own pages, with a tab for the Merci window and one for the Thanks window; each has cards Timing, Size, Text, Background and border, and a Preview button. It carries the opacity and fade settings (replacing the groups named in items 91 and 115), **Max shown** (formerly "Players in the list"), and: Scale (both windows); Grow direction and Flip left/right (Merci window); Font, Text size and Name color (class color or white); Background switch, and Daylight UI's own look rows (Use Daylight UI global style, border, border glow, background opacity) or, without them, a Background opacity slider.
+118. [decided] Without Daylight UI the same settings are on Merci's Blizzard Settings page, without the font list, the border and glow rows (they need Daylight UI).

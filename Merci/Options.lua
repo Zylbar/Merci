@@ -90,8 +90,6 @@ ns.OPTIONS = { pages = {
           update = function(r) if r.merciAltRefresh then r.merciAltRefresh() end end,
           height = function() return 26 end,
           desc = "A second buff for Shift-click on a name in the list. Saved per character. Druids start with Thorns." },
-        { type = "slider", key = "listSize", label = "Players in the list", min = 1, max = 5, step = 1,
-          desc = "How many nearby players the Merci window shows." },
         { type = "toggle", key = "debug", label = "Debug log", desc = "Write extra details to the Merci log (/merci log)." },
         { type = "button", label = "Session log", text = "Open the log", func = function() ns.ToggleLog() end,
           desc = "Who buffed you, whom you buffed, and what failed." },
@@ -121,7 +119,6 @@ ns.OPTIONS = { pages = {
           desc = "Warn in the Merci window when your mana is below this. 0 turns it off." },
       } },
       { label = "Skip these classes when buffing", items = classToggles("skipClass", "Never offer your buff to") },
-      { label = "Opacity & fade", items = ns.FadeItems("panel") },
     } },
   { id = "thanks", label = "Thanks", desc = "Thank the people who buff you, with random messages of your own.",
     groups = {
@@ -139,7 +136,7 @@ ns.OPTIONS = { pages = {
           values = { random = "Random (never the same twice)", cycle = "In order", fixed = "Always the first" },
           order = { "random", "cycle", "fixed" }, disabled = notThanking },
         { type = "slider", key = "cooldown", label = "Cooldown per person (minutes)", min = 0, max = 60, step = 1,
-          desc = "Thank the same person at most once in this many minutes.", disabled = notThanking },
+          desc = "Thank the same person at most once in this many minutes. The time starts when a thanks is actually sent: one that times out or that you skip doesn't count.", disabled = notThanking },
       } },
       { label = "What to say (mood sets)", items = {
         { type = "text", label = "Tick the sets thanks are drawn from. Each thanks picks one line at random from all the lines of the ticked sets (never the same line twice in a row). If nothing is ticked, or the ticked sets have no line that fits, no thanks is sent." },
@@ -154,8 +151,11 @@ ns.OPTIONS = { pages = {
         editorRow("Do-not-thank names", ns.BuildNamesEditor),
       } },
       { label = "Never thank these classes", items = classToggles("dntClass", "Never send thanks to") },
-      { label = "Opacity (thanks prompt)", items = ns.FadeItems("thanks") },
     } },
+  -- v0.6.2: how the two windows look. Cards in two tabs (Merci window, Thanks window); Daylight UI
+  -- adds the tab row, the Reset page button and the two-column cards by itself.
+  { id = "look", label = "Look", desc = "Size, text, background and border of the Merci window and the thanks window, the way Daylight UI's own windows have them.",
+    groups = ns.LookGroups() },
 } }
 
 -- What happens when a setting changes (from DUI or the fallback page).
@@ -166,6 +166,8 @@ function ns.OnSettingChanged(path)
   if ns.ApplyOpacity and type(path) == "string" and path:match("^fade") then ns.ApplyOpacity() end
   -- v0.6.0: the Timeout slider changed: the thanks on show gets a fresh countdown.
   if path == "promptTimeout" and ns.TimeoutChanged then ns.TimeoutChanged() end
+  -- v0.6.2: the Look page (scale, text, background, border, grow, flip, max shown).
+  if ns.LookSettingChanged then ns.LookSettingChanged(path) end
 end
 
 -- ---------------------------------------------------------------------
@@ -179,7 +181,10 @@ if ns.DUI and type(ns.DUI.RegisterModule) == "function" then
     options = ns.OPTIONS,
     OnEnable = function() ns.moduleReady = true end,
     OnSettingChanged = function(_, path) ns.OnSettingChanged(path) end,
-    OnStyleChanged = function() if ns.RefreshPanel then ns.RefreshPanel() end end,
+    OnStyleChanged = function()
+      if ns.RefreshPanel then ns.RefreshPanel() end
+      if ns.LookStyleChanged then ns.LookStyleChanged() end    -- v0.6.2: put our fonts back after Daylight UI's repaint
+    end,
   })
   if ok then
     -- me.Get works before login too (it reads the saved profile), so use DUI right away.
@@ -302,10 +307,12 @@ local function buildFallback()
     local h = drawRow(content, { type = "text", label = "|cffe6b86a" .. page.label .. "|r" })
     fbRows[#fbRows + 1] = h
     for _, g in ipairs(page.groups) do
-      fbRows[#fbRows + 1] = drawRow(content, { type = "text", label = g.label })
+      fbRows[#fbRows + 1] = drawRow(content, { type = "text", label = g.tab and (g.tab .. ": " .. g.label) or g.label })
       -- v0.6.0: rows that need Daylight UI's fade engine are left out here (Opacity stays).
+      -- v0.6.2: so are the rows only Daylight UI can draw (its font list, border, glow, colors).
       for _, item in ipairs(g.items) do
-        if not item.fadeOnly then fbRows[#fbRows + 1] = drawRow(content, item) end
+        local drawable = not item.fadeOnly and not item.duiOnly and item.type ~= "color" and item.type ~= "gradient"
+        if drawable then fbRows[#fbRows + 1] = drawRow(content, item) end
       end
     end
   end
