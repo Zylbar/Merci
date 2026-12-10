@@ -695,6 +695,7 @@ function ns.RefreshPanel(force, manual)
       local rowsShown = 0
       for i = 1, 5 do if ns.slots[i] then rowsShown = rowsShown + 1 end end
       st.rows = rowsShown
+      ns.panelRowCount = rowsShown
       if manual or ((st.listed or 0) == 0 and (st.plates or 0) > 0) then ns.LogSummary(st, manual) end
       local size = math.max(1, math.min(5, ns.Get("listSize") or 4))
       used = paintRows(b, size)
@@ -702,19 +703,22 @@ function ns.RefreshPanel(force, manual)
       if low then
         local c = ns.Color("BAD")
         setStatus("Low mana (" .. pct .. "%)", c)
+      elseif used == 0 then
+        -- v0.6.2: an empty list says so plainly.
+        setStatus("No players nearby to buff.", ns.Color("LABEL"))
       else
-        local c = ns.Color("LABEL")
-        setStatus(used == 0 and "Nobody nearby needs it." or "Click a name to buff.", c)
+        setStatus("Click a name to buff.", ns.Color("LABEL"))
       end
     else
       paintRows(b or {}, 0)
+      ns.panelRowCount = 0
       if manual then ns.GateSummary(why, true) end
       local c = ns.Color("WARN")
       if quiet then
         setStatus(countdownText(), c)
       else
         setStatus("Friendly nameplates are off.", c)
-        used = 1
+        used = 2
       end
     end
     if ns.IsQuiet() then ns.SetButtonText(quietBtn, "Wake")

@@ -447,6 +447,15 @@ ns.DEFAULTS = {
   thanksBg = true,
   thanksBgAlpha = 0.9,
   thanksLook = THANKS_LOOK,
+  -- v0.6.2 (later): the shared look of BOTH windows (Look page, General tab). The panel* and
+  -- thanks* look values above are the earlier per-window ones; they are copied here once.
+  lookFont = "general",
+  lookTextSize = 13,
+  lookNameColor = "class",
+  lookBg = true,
+  lookBgAlpha = 0.9,
+  lookStyle = lookDefaults(),
+  lookShared = false,        -- the old per-window look values have been copied
 }
 
 -- Spell ids that are only noise at login (proven Dec 8): never logged.

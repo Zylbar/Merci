@@ -797,10 +797,13 @@ local function choose(item, step)
   P.lineAt = 1
 end
 
+local AUTO_ROW = 26     -- extra height for the "Always send automatically" row
+
 local function build()
   if prompt then return end
   local f = CreateFrame("Frame", "MerciThanks", UIParent, "SecureHandlerStateTemplate,BackdropTemplate")
-  f:SetSize(340, 168)
+  -- v0.6.2: taller by AUTO_ROW, for the "Always send automatically" button under the arrows.
+  f:SetSize(340, 168 + AUTO_ROW)
   f:SetFrameStrata("DIALOG")
   f:SetClampedToScreen(true)
   local inner = CreateFrame("Frame", "MerciThanksInner", f, "BackdropTemplate")
@@ -828,7 +831,7 @@ local function build()
   ns.LookText("thanks", P.preview, "body")
 
   local prev = ns.Button(inner, "<", 20); prev:SetWidth(24)
-  prev:SetPoint("BOTTOMLEFT", 12, 40)
+  prev:SetPoint("BOTTOMLEFT", 12, 40 + AUTO_ROW)
   local nxt = ns.Button(inner, ">", 20); nxt:SetWidth(24)
   nxt:SetPoint("LEFT", prev, "RIGHT", 4, 0)
   prev:SetScript("OnClick", function() local it = current(); if it then choose(it, -1); ns.RefreshPrompt() end end)
@@ -839,7 +842,7 @@ local function build()
 
   -- Channel for this prompt: click to step through them.
   P.chan = ns.Button(inner, "Whisper", 20); P.chan:SetWidth(80)
-  P.chan:SetPoint("BOTTOMRIGHT", -12, 40)
+  P.chan:SetPoint("BOTTOMRIGHT", -12, 40 + AUTO_ROW)
   P.count:SetPoint("RIGHT", P.chan, "LEFT", -6, 0)   -- the set name may be long: stop before the channel button
   P.count:SetWordWrap(false)
   P.chan:SetScript("OnClick", function()
@@ -851,7 +854,7 @@ local function build()
   end)
 
   P.send = ns.Button(inner, "Send Thanks", 24); P.send:SetWidth(120)
-  P.send:SetPoint("BOTTOMLEFT", 12, 10)
+  P.send:SetPoint("BOTTOMLEFT", 12, 10 + AUTO_ROW)
   P.send:SetScript("OnClick", function() ns.SendFromPrompt() end)
   -- The window's own pieces live in an insecure child. The window itself is a secure state
   -- driver frame: a visibility driver that says "; show" re-shows it whenever its state is
@@ -886,8 +889,16 @@ local function build()
   P.buffBack = bb
 
   local skip = ns.Button(inner, "Skip", 24); skip:SetWidth(60)
-  skip:SetPoint("BOTTOMRIGHT", -12, 10)
+  skip:SetPoint("BOTTOMRIGHT", -12, 10 + AUTO_ROW)
   skip:SetScript("OnClick", function() ns.SkipPrompt() end)
+
+  -- v0.6.2: "Always send automatically": sends this thanks like Send Thanks, and switches
+  -- thanks to automatic so later thanks go out without the approval box.
+  local auto = ns.Button(inner, "Always send automatically", 20); auto:SetWidth(170)
+  auto:SetPoint("BOTTOM", f, "BOTTOM", 0, 10)
+  auto:SetScript("OnClick", function() ns.AlwaysAutoFromPrompt() end)
+  P.autoBtn = auto
+  ns.LookText("thanks", auto.text or auto.label or (auto.GetFontString and auto:GetFontString()), "small")
 
   local placed = false
   if ns.me and ns.me.RegisterMover then
@@ -1175,3 +1186,27 @@ end)
 -- For the template editor's preview: a sample giver.
 ns.SAMPLE_GIVER = { name = "Aelia", full = "Aelia Brightwater", class = "PRIEST", level = 42, sex = "female",
   race = "human", faction = "alliance" }
+
+-- ---------------------------------------------------------------------
+-- v0.6.2: "Always send automatically" on the approval box.
+-- Sends the thanks that waits in the box, as the Send Thanks click does, and switches
+-- thanks to automatic, so later thanks go out without the box.
+-- ---------------------------------------------------------------------
+function ns.AlwaysAutoFromPrompt()
+  local it = current()
+  if not it then return end
+  if it.preview then
+    ns.Debug("Preview thanks: 'Always send automatically' does nothing in a sample.")
+    return
+  end
+  local sentBefore = it.sent == true
+  ns.SendFromPrompt()
+  -- Say and emote outdoors need one click per line: the thanks may still wait in the box.
+  if not sentBefore and it.sent ~= true and current() == it then
+    ns.Print("the thanks wasn't sent, so approval stays on.")
+    return
+  end
+  ns.Set("thanksMode", "automatic")
+  ns.Print("thanks approval is off: later thanks are sent automatically. To get the approval box back, set 'Mode' to 'Approved (I click Send)' on the Thanks page in the options (/merci options).")
+  ns.Log("Always send automatically: thanks mode set to automatic.")
+end

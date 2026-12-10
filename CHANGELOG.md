@@ -17,6 +17,13 @@
 - **"Quiet at inns" no longer treats a campfire as an inn.** On Forever a campfire (Welcoming Campfire, Camp Benefits) also makes you rested, and Merci counted any rest outside a city as an inn. If "Quiet at inns" was on, the list stayed hidden at a campfire, silently. Now a campfire rest is never an inn, and otherwise only a real inn counts (the subzone says inn or tavern, or your hearthstone is bound to this subzone).
 - When bare `/merci` can't show the list, it says why in chat, for example "Merci is quiet: you're resting at an inn. Turn off 'Quiet at inns' in the options to see the list here". It never overrides a quiet setting silently.
 
+- **Look page in three tabs.** **General** holds the look both windows share: Font, Text size, Name color, Background, and Daylight UI's look rows (Use Daylight UI global style, border, border glow, background opacity), or a plain Background opacity slider without them. **Buff list** holds Preview, Scale, Max shown, Grow direction, Flip left/right, and Opacity and fade. **Thanks window** holds Preview, Scale and the Timeout slider (the same setting as on the Thanks page). The thanks window has no fade settings.
+- The "Show with a target" and "Only enemies" fade switches are gone from Merci's fade card. Their saved values stay off.
+- Look values you set for each window in the earlier 0.6.2 build are copied once into the shared General values. The buff list's value is used; the thanks window's is used only where the buff list still had its default.
+- **`/merci status`** now also prints whether the gate is open or closed and why, and the buff list window's shown, visible, alpha and position, its fade opacity and mode, and how many rows it shows.
+- **Empty list:** when no players are nearby, the list window still shows and says "No players nearby to buff." Bare `/merci` then says the same in chat.
+- **"Always send automatically"** button on the thanks approval box, on its own row under Send Thanks, Buff Back and Skip. It sends the waiting thanks like Send Thanks, switches thanks to automatic, and says in chat how to get the approval box back. If the thanks can't be sent, approval stays on. It does nothing in a Preview sample.
+
 ## 0.6.1 (2026-12-09): fixes from the first real-game log of 0.6.0
 
 - **Secret values:** Forever hides parts of buff data from addons. Merci tested one of those fields directly, which raised an error dozens of times an hour and made it miss some buffs. Every buff field is now read safely. When the game hides an update completely, Merci lists your buffs itself and finds the new one.

@@ -35,6 +35,8 @@ function ns.CampfireState()
 end
 local function sitting() return ns.CampfireState() == "sitting" end
 
+function ns.PanelForced() return ns.now() < forceUntil end
+
 -- The wake function handed to Daylight UI's fade: true for a moment after something changed,
 -- or while an explicit open keeps the window visible by the campfire.
 function ns.PanelWake()
@@ -209,7 +211,15 @@ function ns.OpenFromCommand()
   if not shown2 or (a2 and a2 < 0.05) then
     say("Merci tried to open its window but it is still not visible (" .. after .. "). Try /merci reset.")
   else
-    say("Merci window opened" .. note .. ". (/merci hide hides it.)")
+    local rows = ns.panelRowCount or 0
+    local on, why = ns.Gate()
+    if on and rows == 0 then
+      say("Merci window opened" .. note .. ". No players nearby to buff. (/merci hide hides it.)")
+    elseif not on and why == "friendly nameplates are off" then
+      say("Merci window opened" .. note .. ". Friendly nameplates are off, so no players can be listed. (/merci hide hides it.)")
+    else
+      say("Merci window opened" .. note .. ". (/merci hide hides it.)")
+    end
   end
 end
 

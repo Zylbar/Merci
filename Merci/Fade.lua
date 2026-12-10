@@ -124,13 +124,8 @@ function ns.FadeItems(area, extraOff)
       fadeOnly = true, disabled = off, desc = "How far it fades. At 0 it disappears fully. Never more than Opacity." },
     { type = "toggle", key = prefix .. "mouseover", label = "Show on mouseover", fadeOnly = true, disabled = off,
       desc = "Comes back while your mouse is over it." },
-    { type = "toggle", key = prefix .. "target", label = "Show with a target", fadeOnly = true, disabled = off,
-      desc = "Comes back while you have something targeted, and fades again after the delay once you clear it." },
-    { type = "toggle", key = prefix .. "targetEnemy", label = "Only enemies", fadeOnly = true,
-      disabled = function(get) return off(get) or get(prefix .. "target") ~= true end,
-      desc = "Show with a target only for something you can attack: talking to a quest giver or a vendor leaves it faded." },
     { type = "slider", key = prefix .. "delay", label = "Delay", min = 0, max = 30, step = 0.5, fadeOnly = true, disabled = off,
-      desc = "How long it waits before it fades, in seconds: after your mouse leaves it, after you clear your target, or after " .. change .. "." },
+      desc = "How long it waits before it fades, in seconds: after your mouse leaves it, or after " .. change .. "." },
   }
   for _, it in ipairs(more) do items[#items + 1] = it end
   return items

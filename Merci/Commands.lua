@@ -32,6 +32,15 @@ function ns.Status()
     .. ", channel " .. tostring(ns.CHANNEL_LABEL and ns.CHANNEL_LABEL[ns.Get("channel")] or ns.Get("channel"))
     .. ", sets: " .. (#sets > 0 and table.concat(sets, ", ") or "NONE ticked")
   if ns.IsQuiet and ns.IsQuiet() then lines[#lines + 1] = "Quiet is on." end
+  -- v0.6.2: why the list can or can't show, and what the window is doing right now.
+  local on, why = ns.Gate()
+  lines[#lines + 1] = "Gate: " .. (on and "open (the list can show)" or ("closed: " .. tostring(why)))
+  local f = ns.PanelFrame and ns.PanelFrame()
+  local state = ns.FrameState and ns.FrameState(f) or "not built"
+  local fade = "fade: opacity " .. tostring(ns.Opacity and ns.Opacity("panel")) .. ", mode " .. tostring(ns.Get(ns.FADE_PATH.panel .. ".mode"))
+  if ns.fadeJoined then fade = fade .. " (Daylight UI's fade)" end
+  if ns.PanelForced and ns.PanelForced() then fade = fade .. ", kept visible after /merci" end
+  lines[#lines + 1] = "Buff list window: " .. state .. " | " .. fade .. " | rows: " .. tostring(ns.panelRowCount or 0)
   lines[#lines + 1] = "Commands: /merci options, /merci log, /merci why, /merci help"
   for _, l in ipairs(lines) do ns.Print(l) end
   return lines
