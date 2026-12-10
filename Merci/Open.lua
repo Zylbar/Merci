@@ -184,10 +184,21 @@ function ns.OpenFromCommand()
     return
   end
   local blocker = ns.OpenBlocker(true)      -- lifts a saved "Merci is off"
+  if blocker and blocker:find("^Quiet is on") and not InCombatLockdown() then
+    blocker = nil                           -- v0.6.4: bare /merci ends Quiet early (below)
+  end
   if blocker then
     ns.Log("/merci: did not open: " .. blocker .. ". Window: " .. before .. " | saved before: " .. savedBefore)
     say("Merci window not shown: " .. blocker .. ".")
     return
+  end
+  -- v0.6.4: while Quiet is running, bare /merci ends it early and brings the window back (only
+  -- when nothing else stops the window, so a group, for example, still refuses as before).
+  local endedQuiet = false
+  if ns.IsQuiet and ns.IsQuiet() and ns.Wake then
+    ns.Wake()
+    endedQuiet = true
+    ns.Log("/merci: Quiet ended early.")
   end
   local clearedHidden = ns.db().hidden == true
   ns.db().hidden = false
@@ -205,6 +216,7 @@ function ns.OpenFromCommand()
   local camp = ns.CampfireState()
   if camp and camp ~= "idle" then fixed[#fixed + 1] = "Daylight UI's campfire scene is " .. camp .. "." end
   local note = (#fixed > 0) and (" " .. table.concat(fixed, " ")) or ""
+  if endedQuiet then fixed[#fixed + 1] = "Quiet was on; it is off now." end
   ns.Log("/merci: opened the Merci window." .. note .. " Before: " .. before .. " | after: " .. after .. " | saved before: " .. savedBefore)
   local pf = panelFrame()
   local a2 = num(pf and pf.GetAlpha and try(pf.GetAlpha, pf))
@@ -277,3 +289,76 @@ function ns.ResetWindows()
   say("windows reset: centered, scale and opacity 100%.")
   return true
 end
+
+-- ---------------------------------------------------------------------
+-- v0.6.4: "Show on mouseover" for a faded window.
+--
+-- What the 0.6.3 log showed: with Visible = "Only when something changes" the buff window was
+-- "shown=no" (hidden), not just at alpha 0. Daylight UI's fade only looks for the mouse on a
+-- frame that is SHOWN (its overAny skips hidden frames), so a hidden window can never be woken
+-- by the mouse. Merci's own hover test has the same rule.
+-- Merci therefore watches the cursor itself, ten times a second, by geometry (the cursor
+-- against the window's rectangle) and does not ask IsShown / IsMouseOver. If the mouse is over
+-- a window that is out of sight, the window is shown again and Daylight UI's fade is woken
+-- (through the `wake` we hand to RegisterFade). It stays up while the mouse is over it and fades
+-- again, after the Delay, when the mouse leaves. A window that is not under the mouse is never
+-- touched, and a window Merci wants hidden for a real reason stays hidden: combat, a gate (off,
+-- dead, group, instance, inn, city), Quiet, "/merci hide" and the X (the saved hidden flag), and
+-- target mode without an eligible target.
+-- Merci does not switch the mouse off on a faded window, so clicks on it still land on it: the
+-- rows are its secure buttons and turning them off would be a protected change. The window is
+-- only as big as itself, so nothing outside it is affected.
+-- ---------------------------------------------------------------------
+local function cursorIn(f)
+  if not f or not f.GetLeft or not GetCursorPosition then return false end
+  local l = num(try(f.GetLeft, f)); local b = num(try(f.GetBottom, f))
+  local w = num(try(f.GetWidth, f)); local h = num(try(f.GetHeight, f))
+  local ok, cx, cy = pcall(GetCursorPosition)
+  local x, y = ok and num(cx) or nil, ok and num(cy) or nil
+  local s = num(f.GetEffectiveScale and try(f.GetEffectiveScale, f)) or 1
+  if not (l and b and w and h and x and y) or s == 0 then return false end
+  x, y = x / s, y / s
+  return x >= l and x <= l + w and y >= b and y <= b + h
+end
+ns.CursorInFrame = cursorIn
+
+-- HoverAllowed(area): may the mouse bring this window back / keep it up?
+function ns.HoverAllowed(area)
+  if InCombatLockdown() then return false end
+  if ns.Get(ns.FADE_PATH[area] .. ".mouseover") == false then return false end
+  if area == "panel" then
+    if ns.db().hidden then return false end                              -- /merci hide, the X
+    if ns.IsQuiet and ns.IsQuiet() then return false end
+    local on, why = ns.Gate()
+    if not on and why ~= "friendly nameplates are off" then return false end
+    if ns.TargetModeOn and ns.TargetModeOn() and not (ns.TargetKey and ns.TargetKey()) and not ns.PanelForced() then return false end
+    return true
+  end
+  return ns.PromptShown ~= nil and ns.PromptShown() == true                -- a thanks is waiting in the box
+end
+
+local hoverLogged = {}
+function ns.MouseOverTick()
+  for _, area in ipairs({ "panel", "thanks" }) do
+    local f = area == "panel" and panelFrame() or thanksFrame()
+    if f and cursorIn(f) and ns.HoverAllowed(area) then
+      if ns.plainBool(try(f.IsShown, f)) == false and not InCombatLockdown() then
+        f:Show()
+        if not hoverLogged[area] then
+          hoverLogged[area] = true
+          ns.Log("mouseover: the " .. (area == "panel" and "buff" or "thanks") .. " window was hidden; shown again because the mouse is over it.")
+        end
+      end
+      if ns.FadeWake then ns.FadeWake(area, 0.6) end
+    end
+  end
+end
+
+local watcher = CreateFrame("Frame")
+local acc = 0
+watcher:SetScript("OnUpdate", function(_, elapsed)
+  acc = acc + (tonumber(elapsed) or 0)
+  if acc < 0.1 then return end
+  acc = 0
+  pcall(ns.MouseOverTick)
+end)

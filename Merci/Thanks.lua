@@ -654,6 +654,12 @@ local function processAura(raw)
   local dur = plainNum(aura.duration)
   local id = plainNum(aura.spellId)
   local buff = plainStr(aura.name) or (id and plainStr(try(C_Spell.GetSpellName, id))) or "a buff"
+  -- v0.6.4: world and rest effects (Resting, Well-Rested, Camp Benefits, Welcoming Campfire,
+  -- Campfire Nearby...) are not a buff from anyone: never thanked, and logged only with Debug
+  -- log on. Checked before the "own" test, because the game puts them on you as yours.
+  if ns.IsWorldEffect(id, buff) then
+    return ns.Debug("world or rest effect, not thanked:", buff)
+  end
   -- v0.6.1: your own buffs (Inner Fire, Well-Rested, Camp Benefits...) and your pet's are not
   -- "somebody else's": no thanks and no log noise (debug only).
   if src == "player" or src == "pet" or src == "vehicle" then
@@ -669,8 +675,9 @@ local function processAura(raw)
         or ": no source (a world buff, or the game didn't say who cast it)."))
     end
   end
+  -- v0.6.4: a short effect is logged only with Debug log on (it used to be a normal log line).
   if dur and dur < 120 then
-    return auraWhy("short" .. buff, buff .. ": lasts under 2 minutes (a short effect, not a buff to thank for).")
+    return ns.Debug("Buff on you not thanked:", buff .. ": lasts under 2 minutes (a short effect, not a buff to thank for).")
   end
   -- dur nil / unknown (secret): still thank; the caster decides.
   local g = src and giverFrom(src) or nil
@@ -917,6 +924,36 @@ local function build()
       ns.db().pos.thanks = { a, b, x, y }
     end)
   end
+  -- v0.6.4: a plain left-drag on the title area or the border moves the thanks window, also
+  -- when Daylight UI's mover owns it. The drop is saved where the mover saves.
+  local function startDrag(w)
+    if InCombatLockdown() then return end
+    w:SetMovable(true)
+    w:StartMoving()
+    w.dragging = true
+  end
+  local function stopDrag(w)
+    if not w.dragging then return end
+    w.dragging = nil
+    w:StopMovingOrSizing()
+    if ns.moverPlaced.thanks and ns.me and ns.me.SaveMover and ns.try(ns.me.SaveMover, "thanks") ~= false then
+      ns.db().pos.thanks = nil
+      return
+    end
+    local a, _, b, x, y = w:GetPoint(1)
+    if a then ns.db().pos.thanks = { a, b, x, y } end
+  end
+  local titleBar = CreateFrame("Frame", nil, inner)
+  titleBar:SetPoint("TOPLEFT", inner, "TOPLEFT", 0, 0)
+  titleBar:SetPoint("TOPRIGHT", inner, "TOPRIGHT", -30, 0)
+  titleBar:SetHeight(26)
+  titleBar:EnableMouse(true)
+  titleBar:RegisterForDrag("LeftButton")
+  titleBar:SetScript("OnDragStart", function() startDrag(f) end)
+  titleBar:SetScript("OnDragStop", function() stopDrag(f) end)
+  P.thanksTitleBar = titleBar
+  P.dragHandles = ns.DragHandles(inner, { start = function() startDrag(f) end, stop = function() stopDrag(f) end })
+
   -- The game hides it in combat (it holds a secure button). v0.3: NO trailing "; show".
   -- With "; show" the driver showed the window again whenever its state was re-checked out of
   -- combat, so a prompt that Merci had just hidden (after Send, or the X) popped back up.

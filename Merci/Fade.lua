@@ -66,11 +66,14 @@ end
 function ns.JoinFade()
   if ns.fadeJoined or not (ns.CanFade() and ns.moduleReady) then return false end
   local okPanel = ns.try(ns.me.RegisterFade, { key = "panel", scope = ns.NAME, path = ns.FADE_PATH.panel,
-    frames = framesFn("panel"), wake = function() return ns.PanelWake and ns.PanelWake() or ns.FadeAwake("panel") end }) == true
+    frames = framesFn("panel"), wake = function() return ns.PanelWake and ns.PanelWake() or ns.FadeAwake("panel") end,
+    -- v0.6.4: Merci's own mouse test (geometry, works on a hidden window, honors the real hides)
+    over = function() return ns.CursorInFrame ~= nil and ns.HoverAllowed ~= nil and ns.HoverAllowed("panel") and ns.CursorInFrame(frameOf("panel")) end }) == true
   ns.fadeJoined = okPanel
   if ns.fadeJoined then
     ns.fadeJoinedThanks = ns.try(ns.me.RegisterFade, { key = "thanks", scope = ns.NAME, path = ns.FADE_PATH.thanks,
-      frames = framesFn("thanks"), wake = function() return ns.FadeAwake("thanks") end }) == true
+      frames = framesFn("thanks"), wake = function() return ns.FadeAwake("thanks") end,
+      over = function() return ns.CursorInFrame ~= nil and ns.HoverAllowed ~= nil and ns.HoverAllowed("thanks") and ns.CursorInFrame(frameOf("thanks")) end }) == true
   end
   if ns.fadeJoined and type(ns.me.HushWithCampfire) == "function" then
     ns.try(ns.me.HushWithCampfire, true)          -- away with the campfire, like DUI's own frames

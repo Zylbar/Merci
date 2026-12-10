@@ -222,3 +222,40 @@ function ns.ClassColor(token)
   if c then return c.r, c.g, c.b end
   return 0.85, 0.85, 0.85
 end
+
+-- ---------------------------------------------------------------------
+-- v0.6.4: drag a window by its border with a plain left-click (no Ctrl).
+-- DragHandles(f, spec): thin invisible strips along the four borders of f, sharing f's drag.
+-- They sit above the window's own pieces (buttons, rows) but are only a few pixels wide, so a
+-- click on a row or a button is not a drag.
+--   spec.start(f)  begin the move
+--   spec.stop(f)   end it and save the spot
+-- Returns the list of strips (for tests).
+-- ---------------------------------------------------------------------
+ns.DRAG_EDGE = 6
+function ns.DragHandles(f, spec)
+  local e = ns.DRAG_EDGE
+  local list = {}
+  local function strip(name, points)
+    local h = CreateFrame("Frame", nil, f)
+    for _, p in ipairs(points) do h:SetPoint(p[1], p[2], p[3], p[4], p[5]) end
+    h:EnableMouse(true)
+    h:RegisterForDrag("LeftButton")
+    h:SetScript("OnDragStart", function() if not InCombatLockdown() then spec.start(f) end end)
+    h:SetScript("OnDragStop", function() spec.stop(f) end)
+    local base = f.GetFrameLevel and f:GetFrameLevel()
+    if type(base) == "number" and h.SetFrameLevel then h:SetFrameLevel(base + 20) end
+    h._merciDrag = name
+    list[#list + 1] = h
+    return h
+  end
+  strip("top", { { "TOPLEFT", f, "TOPLEFT", 0, 0 }, { "TOPRIGHT", f, "TOPRIGHT", 0, 0 } })
+  list[1]:SetHeight(e)
+  strip("bottom", { { "BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0 }, { "BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0 } })
+  list[2]:SetHeight(e)
+  strip("left", { { "TOPLEFT", f, "TOPLEFT", 0, 0 }, { "BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0 } })
+  list[3]:SetWidth(e)
+  strip("right", { { "TOPRIGHT", f, "TOPRIGHT", 0, 0 }, { "BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0 } })
+  list[4]:SetWidth(e)
+  return list
+end

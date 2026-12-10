@@ -679,3 +679,20 @@ function ns.WhyReport()
   for _, line in ipairs(out) do ns.Print(line); ns.Log(line) end
   return out
 end
+
+-- ---------------------------------------------------------------------
+-- v0.6.4: world and rest effects on you (not cast by a player).
+-- A known list of spell ids (the campfire ones, see CAMPFIRE_SPELLS) plus the names, because
+-- Forever has more than one id for the same effect. Only the log uses it: it decides nothing
+-- about thanks (a buff with no player giver is never thanked anyway).
+-- ---------------------------------------------------------------------
+ns.WORLD_EFFECT_SPELLS = { [1229739] = true, [1289723] = true, [1229741] = true }
+ns.WORLD_EFFECT_NAMES = {
+  ["resting"] = true, ["well-rested"] = true, ["well rested"] = true, ["camp benefits"] = true,
+  ["welcoming campfire"] = true, ["campfire nearby"] = true,
+}
+function ns.IsWorldEffect(spellId, name)
+  if spellId and ns.WORLD_EFFECT_SPELLS[spellId] then return true end
+  name = plainStr(name)
+  return name ~= nil and ns.WORLD_EFFECT_NAMES[name:lower()] == true
+end

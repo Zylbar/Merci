@@ -315,7 +315,8 @@ local function build()
   panel:EnableMouse(true)
   panel:SetScript("OnLeave", function() ns.PanelLeft() end)
 
-  -- Title bar: Ctrl+drag moves the whole list without unlocking Daylight UI.
+  -- Title bar: a plain left-drag moves the whole list, also when Daylight UI's mover owns it
+  -- (v0.6.4; it used to need Ctrl). The drop is saved where the mover saves.
   local bar = CreateFrame("Frame", nil, panel)
   bar:SetHeight(24)
   bar:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, 0)
@@ -324,10 +325,6 @@ local function build()
   bar:RegisterForDrag("LeftButton")
   bar:SetScript("OnDragStart", function()
     if InCombatLockdown() then return end
-    -- With the DUI mover a plain drag does nothing (Ctrl is needed); without it a plain drag works.
-    local ctrl = IsControlKeyDown and IsControlKeyDown()
-    if moverPlaced and not ctrl then return end
-    if not (ctrl or not moverPlaced) then return end
     panel:SetMovable(true)
     panel:StartMoving()
     panel.dragging = true
@@ -345,7 +342,7 @@ local function build()
     if panel.buffName and panel.buffName._merciFull then
       GameTooltip:AddLine(panel.buffName._merciFull, 0.9, 0.9, 0.9)
     end
-    GameTooltip:AddLine(moverPlaced and "Ctrl+drag to move this list." or "Drag to move this list.", 0.8, 0.8, 0.8, true)
+    GameTooltip:AddLine("Drag the title or the border to move this list.", 0.8, 0.8, 0.8, true)
     GameTooltip:AddLine("Right-click for settings.", 0.8, 0.8, 0.8, true)
     GameTooltip:Show()
   end)
@@ -358,6 +355,21 @@ local function build()
   end)
   bar:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
   panel.bar = bar
+
+  -- v0.6.4: the border strips (6 px) drag the list too, with a plain left-click.
+  panel.dragHandles = ns.DragHandles(panel, {
+    start = function(f)
+      f:SetMovable(true)
+      f:StartMoving()
+      f.dragging = true
+    end,
+    stop = function(f)
+      if not f.dragging then return end
+      f.dragging = nil
+      f:StopMovingOrSizing()
+      savePos()
+    end,
+  })
 
   local title = ns.Text(panel, "head", "LEFT")
   title:SetPoint("TOPLEFT", 10, -8)
@@ -395,8 +407,8 @@ local function build()
   for i = 1, 5 do rows[i] = makeRow(i) end
 
   -- Footer: Quiet for N minutes, with a - / + spinner.
-  quietBtn = ns.Button(panel, "Quiet 5 min", 20)
-  quietBtn:SetWidth(110)
+  quietBtn = ns.Button(panel, "Be quiet for 5 minutes", 20)
+  quietBtn:SetWidth(170)
   quietBtn:SetPoint("BOTTOMLEFT", 10, 6)
   quietBtn:SetScript("OnClick", function()
     -- pcall: an error here must be visible in the log, not swallowed
@@ -751,7 +763,7 @@ function ns.RefreshPanel(force, manual)
       ns.slots = saved
       if not pok then error(used) end
       setStatus("Preview: samples, nothing here casts.", ns.Color("WARN"))
-      ns.SetButtonText(quietBtn, "Quiet " .. (ns.Get("quietMinutes") or 5) .. " min")
+      ns.SetButtonText(quietBtn, "Be quiet for " .. (ns.Get("quietMinutes") or 5) .. " minutes")
       layoutRows(used)
       local ph = HEAD_H + math.max(used, 1) * ROW_H + FOOT_H
       if panel._merciHeight ~= ph then panel._merciHeight = ph; panel:SetHeight(ph) end
@@ -761,7 +773,8 @@ function ns.RefreshPanel(force, manual)
     local on, why = ns.Gate()
     local b = ns.CurrentBuff()
     local userWants = not ns.db().hidden
-    local quiet = why == "quiet"
+    -- v0.6.4: Quiet hides the buff window completely (it used to show "Quiet — m:ss").
+    local quiet = false
     local plates = why == "friendly nameplates are off"
     -- v0.6.3: target mode. The pinned target (nil when the setting is off).
     local targetMode = ns.TargetModeOn()
@@ -814,8 +827,7 @@ function ns.RefreshPanel(force, manual)
         used = 2
       end
     end
-    if ns.IsQuiet() then ns.SetButtonText(quietBtn, "Wake")
-    else ns.SetButtonText(quietBtn, "Quiet " .. (ns.Get("quietMinutes") or 5) .. " min") end
+    ns.SetButtonText(quietBtn, "Be quiet for " .. (ns.Get("quietMinutes") or 5) .. " minutes")
     layoutRows(used)
     local h = HEAD_H + math.max(used, 1) * ROW_H + FOOT_H
     if panel._merciHeight ~= h then panel._merciHeight = h; panel:SetHeight(h) end
