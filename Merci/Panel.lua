@@ -732,6 +732,7 @@ end
 
 -- ClosePanel(): the X on the window.
 function ns.ClosePanel()
+  if ns.SoftCancelRestore then ns.SoftCancelRestore() end
   if ns.TargetModeOn() then
     targetState.dismissed = targetState.key or targetState.dismissed
     if ns.ForceClear then ns.ForceClear() end
@@ -787,6 +788,9 @@ function ns.RefreshPanel(force, manual)
     if manualSession and not on and not soft and why ~= "friendly nameplates are off" and why ~= "quiet" then
       if ns.EndManualOpen then ns.EndManualOpen() end
       manualSession = false
+    end
+    if ns.SoftFading and ns.SoftFading() and soft and userWants then
+      return                                   -- v0.6.4: fading out on entering a city: leave it be
     end
     if not userWants or (not on and not quiet and not plates and not (manualSession and soft))
         or (targetMode and not pinned and not manualSession) then
@@ -862,6 +866,7 @@ function ns.Quiet(minutes)
   minutes = tonumber(minutes) or tonumber(ns.Get("quietMinutes")) or 5
   minutes = math.max(1, math.min(60, minutes))
   ns.quietUntil = ns.now() + minutes * 60
+  if ns.SoftCancelRestore then ns.SoftCancelRestore() end
   ns.Log("Quiet for", minutes, "min.")
   stopQuietTicker()
   -- one tick a second only while quiet, for the countdown; it also ends quiet on time
@@ -892,6 +897,7 @@ end
 -- SetShown(on): the player's own show/hide (/merci, the close X). Remembered.
 function ns.SetShown(on)
   if not on and ns.EndManualOpen then ns.EndManualOpen() end
+  if not on and ns.SoftCancelRestore then ns.SoftCancelRestore() end
   ns.db().hidden = not on
   if InCombatLockdown() then ns.Print("will update after combat.") return end
   ns.RefreshPanel()

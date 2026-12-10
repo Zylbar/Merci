@@ -250,6 +250,7 @@ end
 function ns.HideFromCommand()
   local before = ns.FrameState(panelFrame())
   ns.EndManualOpen()
+  if ns.SoftCancelRestore then ns.SoftCancelRestore() end
   ns.SetShown(false)
   ns.Log("/merci hide: hid the Merci window. Before: " .. before)
   say("Merci window hidden. /merci shows it again.")
@@ -379,3 +380,107 @@ end)
 -- ends the manual-open session.
 ns.On("PLAYER_REGEN_DISABLED", function() if ns.ManualOpen() then ns.EndManualOpen() end end)
 ns.On("PLAYER_DEAD", function() if ns.ManualOpen() then ns.EndManualOpen(); if ns.RefreshPanel then ns.RefreshPanel() end end end)
+
+-- ---------------------------------------------------------------------
+-- v0.6.4: entering / leaving a city or inn with "Quiet in cities" / "Quiet at inns".
+--
+-- If the window was open and you run into a city, it goes inactive there (it fades
+-- out smoothly, it is not hidden abruptly), and when you leave the city it comes back if it was
+-- there before. A typed /merci while already in the city opens it (manual session) as before.
+--
+--   * The "soft place" is: resting in a city / at an inn with the matching option on.
+--   * A change of that state counts only when it has lasted SOFT_DEBOUNCE seconds, so a
+--     hearth, a flight landing, a loading screen or a flickering resting flag does nothing.
+--   * On entering: remember whether the window was up and whether it was a manual session,
+--     end the manual session (a session started outside does not survive), fade the window
+--     out over SOFT_FADE seconds, then hide it. MerciDB.hidden is not touched.
+--   * On leaving: if the window was up before and he did not close it (X), use /merci hide or
+--     start Quiet meanwhile, bring it back in its prior state (manual or normal), and wake
+--     the fade so it appears.
+-- ---------------------------------------------------------------------
+ns.SOFT_DEBOUNCE = 2
+ns.SOFT_FADE = 1.0
+
+local function softPlace()
+  local _, why = ns.Gate()
+  return why == "in a city" or why == "at an inn"
+end
+ns.SoftPlace = softPlace
+
+local inside = false          -- the settled state
+local pending, pendingSince = nil, 0
+local saved = nil             -- { shown = , manual = } remembered when entering
+local fading = nil            -- { t = , from = }
+
+local function panelUp()
+  local f = panelFrame()
+  return f ~= nil and ns.plainBool(try(f.IsShown, f)) == true
+end
+
+local function enterSoft()
+  saved = { shown = panelUp(), manual = ns.ManualOpen() }
+  if ns.ManualOpen() then ns.EndManualOpen() end
+  local f = panelFrame()
+  if saved.shown and f and f.SetAlpha and not InCombatLockdown() then
+    fading = { t = 0, from = num(try(f.GetAlpha, f)) or 1 }
+  elseif ns.RefreshPanel then
+    ns.RefreshPanel()
+  end
+  ns.Debug("entered a city or inn: buff window " .. (saved.shown and "fades out" or "was not up"))
+end
+
+local function leaveSoft()
+  local s = saved
+  saved = nil
+  fading = nil
+  local f = panelFrame()
+  if f and f.SetAlpha and not InCombatLockdown() then f:SetAlpha(ns.Opacity and ns.Opacity("panel") or 1) end
+  if s and s.shown and not ns.db().hidden and not (ns.IsQuiet and ns.IsQuiet()) then
+    if s.manual then ns.StartManualOpen() end
+    if ns.FadeWake then ns.FadeWake("panel") end
+    ns.Debug("left the city or inn: buff window back" .. (s.manual and " (manual session)" or ""))
+  end
+  if ns.RefreshPanel then ns.RefreshPanel() end
+end
+
+-- SoftTick(dt): called from the watcher ten times a second.
+function ns.SoftTick(dt)
+  local now = softPlace()
+  if now ~= inside then
+    if pending ~= now then pending, pendingSince = now, ns.now()
+    elseif ns.now() - pendingSince >= ns.SOFT_DEBOUNCE then
+      inside = now
+      pending = nil
+      if inside then enterSoft() else leaveSoft() end
+    end
+  else
+    pending = nil
+  end
+  if fading then
+    local f = panelFrame()
+    fading.t = fading.t + dt
+    local k = math.min(1, fading.t / ns.SOFT_FADE)
+    if f and f.SetAlpha then f:SetAlpha(fading.from * (1 - k)) end
+    if k >= 1 then
+      fading = nil
+      if ns.RefreshPanel then ns.RefreshPanel() end
+      if f and f.SetAlpha then f:SetAlpha(ns.Opacity and ns.Opacity("panel") or 1) end   -- ready for next time
+    end
+  end
+end
+
+-- While inside the soft place, a typed /merci is the manual session (already). Closing it with
+-- the X or /merci hide, or starting Quiet, cancels the restore.
+function ns.SoftCancelRestore() if saved then saved.shown = false end end
+function ns.SoftInside() return inside end
+function ns.SoftFading() return fading ~= nil end
+
+local softWatcher = CreateFrame("Frame")
+local softAcc = 0
+softWatcher:SetScript("OnUpdate", function(_, elapsed)
+  softAcc = softAcc + (tonumber(elapsed) or 0)
+  if softAcc < 0.1 then return end
+  local dt = softAcc
+  softAcc = 0
+  pcall(ns.SoftTick, dt)
+end)
