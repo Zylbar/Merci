@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.6.4)
+## 0.6.4 (2026-12-11)
 
 - **Entering and leaving a city or inn.** If the buff window is up and you enter a city or inn where "Quiet in cities" or "Quiet at inns" applies, the window fades out smoothly (about 1 second) and Merci goes inactive there. A manual session that was started outside the city ends when you enter. When you leave the city or inn, the window comes back if it was up before you entered, in the same state (manual or normal), following Visible. It does not come back if you closed it with the X, used `/merci hide`, or started Quiet while inside. A typed `/merci` while already in the city opens it as before. These automatic changes never write the saved hidden flag. A change counts only after it has lasted 2 seconds, so a hearth, a flight landing, a loading screen or a flickering resting flag does nothing.
 
