@@ -572,6 +572,16 @@ end
 -- that matter to the player (a thanks sent, a cooldown, the ignore list...) are logged
 -- normally elsewhere.
 local whySeen = {}
+-- v0.6.5: "own buff, not thanked: X" (debug only): each name at most once in 10 minutes. Drink,
+-- Food and weapon effects flicker on and off and used to fill the log.
+local ownSeen = {}
+local function ownNote(buff)
+  local now = ns.now()
+  if ownSeen[buff] and now - ownSeen[buff] < 600 then return end
+  ownSeen[buff] = now
+  ns.Debug("own buff, not thanked:", buff)
+end
+function ns.OwnNoteReset() wipe(ownSeen) end
 function ns.ResetAuraWhy() wipe(whySeen) end
 function auraWhy(key, ...)
   if not (ns.Get and ns.Get("debug")) then return end
@@ -706,12 +716,12 @@ local function processAura(raw)
   -- v0.6.1: your own buffs (Inner Fire, Well-Rested, Camp Benefits...) and your pet's are not
   -- "somebody else's": no thanks and no log noise (debug only).
   if src == "player" or src == "pet" or src == "vehicle" then
-    return ns.Debug("own buff, not thanked:", buff)
+    return ownNote(buff)
   end
   local guid
   if not src then
     guid = casterGuid(aura)
-    if isOwnGuid(guid) then return ns.Debug("own buff, not thanked:", buff) end
+    if isOwnGuid(guid) then return ownNote(buff) end
     if not guid then
       local hidden = ns.issecret(aura.sourceUnit)
       return auraWhy("nosrc" .. buff, buff .. (hidden and ": the game hides who cast it (secret)."
@@ -726,7 +736,7 @@ local function processAura(raw)
   local g = src and giverFrom(src) or nil
   if not g then
     guid = guid or casterGuid(aura)
-    if isOwnGuid(guid) then return ns.Debug("own buff, not thanked:", buff) end
+    if isOwnGuid(guid) then return ownNote(buff) end
     if guid then g = giverFromGuid(guid) end
   end
   if g then

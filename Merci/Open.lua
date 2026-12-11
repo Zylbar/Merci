@@ -127,10 +127,24 @@ function ns.ForceVisible()
     fixed[#fixed + 1] = "Its opacity was 0%, so it was set to 100%."
   end
   local a = num(f.GetAlpha and try(f.GetAlpha, f))          -- read before Merci touches it
-  if not ns.fadeJoined and f.SetAlpha and not InCombatLockdown() then f:SetAlpha(ns.Opacity and ns.Opacity("panel") or 1) end
+  local op = ns.Opacity and ns.Opacity("panel") or 1
+  if not ns.fadeJoined and f.SetAlpha and not InCombatLockdown() then f:SetAlpha(op) end
   if a and a < 0.05 and f.SetAlpha and not InCombatLockdown() then
-    f:SetAlpha(1)                                   -- something else left it invisible
-    fixed[#fixed + 1] = "It was invisible (alpha " .. string.format("%.2f", a) .. "), so it was made visible."
+    -- v0.6.5: bring it back to the Opacity setting (it used to jump to 100%), and say WHY it was
+    -- at 0: usually Daylight UI's fade resting where Visible says (Only when something changes, or
+    -- Fade until mouseover, rests at Faded opacity, 0% by default; a campfire hushes it too).
+    f:SetAlpha(op > 0.05 and op or 1)
+    local mode = ns.Get(ns.FADE_PATH.panel .. ".mode")
+    local why
+    if ns.fadeJoined and (mode == "float" or mode == "always") then
+      why = "Visible is '" .. (mode == "float" and "Only when something changes" or "Fade until mouseover") ..
+        "' and it rests faded at " .. string.format("%d%%", (tonumber(ns.Get(ns.FADE_PATH.panel .. ".alpha")) or 0) * 100)
+    elseif ns.fadeJoined then
+      why = "Daylight UI's fade had it hidden, for example by a campfire"
+    else
+      why = "something else left it invisible"
+    end
+    fixed[#fixed + 1] = "It was at alpha " .. string.format("%.2f", a) .. " because " .. why .. ", so it was brought back."
   end
   return true, fixed
 end
@@ -144,7 +158,11 @@ function ns.SavedValues()
     "opacity=" .. v(ns.Opacity and ns.Opacity("panel")),
     "fade mode=" .. v(ns.Get(ns.FADE_PATH.panel .. ".mode")),
     "scale setting=" .. v(ns.Get("panelScale")),
+    "faded opacity=" .. v(ns.Get(ns.FADE_PATH.panel .. ".alpha")),
+    "show with friendly target=" .. v(ns.TargetModeOn and ns.TargetModeOn() or false),
   }
+  local gon, gwhy = ns.Gate()
+  out[#out + 1] = "gate=" .. (gon and "open" or ("closed (" .. v(gwhy) .. ")"))
   local camp = ns.CampfireState()
   if camp then out[#out + 1] = "campfire=" .. camp end
   return table.concat(out, ", ")
@@ -351,7 +369,9 @@ function ns.HoverAllowed(area)
 end
 
 local hoverLogged = {}
-function ns.MouseOverTick()
+local hoverFaded = {}       -- area -> seconds the cursor has been over a window that is still faded
+function ns.MouseOverTick(dt)
+  dt = tonumber(dt) or 0.1
   for _, area in ipairs({ "panel", "thanks" }) do
     local f = area == "panel" and panelFrame() or thanksFrame()
     if f and cursorIn(f) and ns.HoverAllowed(area) then
@@ -363,6 +383,23 @@ function ns.MouseOverTick()
         end
       end
       if ns.FadeWake then ns.FadeWake(area, 0.6) end
+      -- v0.6.5: Daylight UI's fade is asked to bring it back (the wake above). If after a moment
+      -- the window is STILL invisible with the mouse on it, set its alpha ourselves so the mouse
+      -- always works; the fade repaints it its own way when the mouse leaves.
+      local a = num(f.GetAlpha and try(f.GetAlpha, f))
+      if a and a < 0.05 then
+        hoverFaded[area] = (hoverFaded[area] or 0) + dt
+        if hoverFaded[area] >= 0.5 and f.SetAlpha and not InCombatLockdown() then
+          local op = ns.Opacity and ns.Opacity(area) or 1
+          f:SetAlpha(op > 0.05 and op or 1)
+          ns.Debug("mouseover: the " .. area .. " window was still invisible with the mouse on it; its alpha was set directly.")
+          hoverFaded[area] = 0
+        end
+      else
+        hoverFaded[area] = 0
+      end
+    else
+      hoverFaded[area] = 0
     end
   end
 end
@@ -372,8 +409,9 @@ local acc = 0
 watcher:SetScript("OnUpdate", function(_, elapsed)
   acc = acc + (tonumber(elapsed) or 0)
   if acc < 0.1 then return end
+  local dt = acc
   acc = 0
-  pcall(ns.MouseOverTick)
+  pcall(ns.MouseOverTick, dt)
 end)
 
 -- v0.6.4: combat is a hard gate. The refresh can't run in combat, so the combat-start event

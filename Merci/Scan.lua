@@ -358,20 +358,30 @@ function ns.SummaryText(st)
 end
 
 local lastSummary, lastSummaryAt = nil, -100
--- LogSummary(st, manual): writes the summary; repeats of the same text are held back for
--- 60 s unless it came from the Rescan button (manual).
+-- v0.6.5: what makes two summaries "the same": the reasons named, not the counts (a nameplate
+-- more or less, a row kept a few seconds), so a quiet scene prints once, then at most once a
+-- minute. A Rescan (manual) always prints.
+local function summarySig(text)
+  text = text:gsub(" %(kept a few seconds from earlier scans%)", ""):gsub("; rows shown %d+", "")
+  return (text:gsub("%d+", "#"))
+end
+local function sameAsLast(text, manual)
+  local sig = summarySig(text)
+  if not manual and sig == lastSummary and ns.now() - lastSummaryAt < 60 then return true end
+  lastSummary, lastSummaryAt = sig, ns.now()
+  return false
+end
+-- LogSummary(st, manual): writes the summary; repeats held back (see above).
 function ns.LogSummary(st, manual)
   local text = ns.SummaryText(st)
-  if not manual and text == lastSummary and ns.now() - lastSummaryAt < 60 then return end
-  lastSummary, lastSummaryAt = text, ns.now()
+  if sameAsLast(text, manual) then return end
   ns.Log((manual and "Rescan: " or "List empty: ") .. text)
 end
 
 -- GateSummary(why, manual): the list is not scanning at all; say why.
 function ns.GateSummary(why, manual)
   local text = "not scanning: " .. tostring(why)
-  if not manual and text == lastSummary and ns.now() - lastSummaryAt < 60 then return end
-  lastSummary, lastSummaryAt = text, ns.now()
+  if sameAsLast(text, manual) then return end
   ns.Log((manual and "Rescan: " or "List: ") .. text)
 end
 
@@ -558,8 +568,17 @@ ns.On("UI_ERROR_MESSAGE", function(_, _, message)
     if p.shift then
       ns.Log("Shift-click on", p.full .. ":", "too low level.")
     else
-      ns.skipSession[p.key] = "too low level"
-      ns.Log("Skipping", p.full, "for this session: too low level.")
+      -- v0.6.5: skipped for the session only when their level is known (it's in the line);
+      -- an unresolved level is never a reason to skip someone for good.
+      local u = ns.FindUnit and ns.FindUnit(p)
+      local lv = u and plainNum(try(UnitLevel, u)) or nil
+      if lv and lv >= 1 then
+        ns.skipSession[p.key] = "too low level"
+        ns.Log("Skipping", p.full, "(level " .. lv .. ") for this session: too low level.")
+      else
+        ns.backoff[p.key] = ns.now() + ns.LOS_BACKOFF
+        ns.Log(p.full, "was refused as too low level, but their level isn't known yet; not skipping, trying again in", ns.LOS_BACKOFF, "s.")
+      end
     end
     p.answered = true
   elseif msgHas(msg, SPELL_FAILED_OUT_OF_RANGE, "out of range") then
@@ -571,7 +590,11 @@ ns.On("UI_ERROR_MESSAGE", function(_, _, message)
     end
     p.answered = true
   elseif msgHas(msg, ERR_OUT_OF_MANA, "not enough mana") then
-    ns.Log("Not enough mana to buff", p.full .. ".")
+    -- v0.6.5: the rows dim when mana is short, so this is rare; still one line per 10 s at most.
+    if ns.now() - (ns.lastManaLog or -99) >= 10 then
+      ns.lastManaLog = ns.now()
+      ns.Log("Not enough mana to buff", p.full .. ".")
+    end
     p.answered = true
   else
     -- v0.4.5: an error Merci doesn't know still counts as the answer to the click.
@@ -629,6 +652,36 @@ function ns.WatchResult(p)
     ns.Log("Click on", p.full .. ":", "no result seen for", what, "within", ns.RESULT_WAIT, "s.")
     if ns.pending == p then ns.pending = nil end
   end)
+end
+
+-- v0.6.5: what a spell costs in mana (nil when the game won't say), and whether you have less
+-- than that right now. Used to dim the rows when a click could only answer "Not enough mana".
+function ns.SpellManaCost(sp)
+  if not sp then return nil end
+  local fn = C_Spell and C_Spell.GetSpellPowerCost
+  if not fn then return nil end
+  local mana = (Enum and Enum.PowerType and Enum.PowerType.Mana) or 0
+  local t = ns.plainTable(try(fn, sp.name))
+  if not (t and next(t)) and sp.id then t = ns.plainTable(try(fn, sp.id)) end
+  if not t then return nil end
+  for _, e in ipairs(t) do
+    local e2 = ns.plainTable(e)
+    if e2 and plainNum(e2.type) == mana then
+      local c = plainNum(e2.cost) or plainNum(e2.minCost)
+      if c and c > 0 then return c end
+    end
+  end
+  return nil
+end
+
+-- NeedMana(sp): cost, have when the player has less mana than sp costs; nil otherwise or unknown.
+function ns.NeedMana(sp)
+  local cost = ns.SpellManaCost(sp)
+  if not cost then return nil end
+  local mana = (Enum and Enum.PowerType and Enum.PowerType.Mana) or 0
+  local cur = plainNum(try(UnitPower, "player", mana))
+  if cur and cur < cost then return cost, cur end
+  return nil
 end
 
 -- Low mana: true and the percent when below the threshold.

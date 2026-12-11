@@ -179,6 +179,11 @@ local function rowPreClick(self, button)
     local b = ns.CurrentBuff()
     if InCombatLockdown() or not s or not b then return end
     local shift = shiftHeld()
+    -- v0.6.5: every click on a row is noted first (debug), so a "not casting" line below always
+    -- has its trigger beside it. This is a real click on the row (or another addon or a macro
+    -- clicking the button); nothing in Merci presses a row by itself.
+    ns.Debug("click on row " .. tostring(self.index) .. " (" .. tostring(s.full) .. "), button " .. tostring(button) ..
+      (shift and ", Shift held" or ""))
     local plain, shiftSpell, alt = rowSpells(s, b)
     local can, why
     local spell
@@ -188,6 +193,10 @@ local function rowPreClick(self, button)
     else
       can, why = castable(s, b)
       spell = b
+    end
+    if can then
+      local need, have = ns.NeedMana(spell)
+      if need then can, why = false, "needs " .. need .. " mana (you have " .. have .. ")" end
     end
     if not can then
       -- This kind of click has nothing to cast. Clear the macro BEFORE the secure click
@@ -200,7 +209,13 @@ local function rowPreClick(self, button)
       end
       self._merciArmed = nil
       flash(self)
-      ns.Log(s.full .. " " .. why .. ": not casting.")
+      -- one line per person per 10 s (clicking a dim row over and over)
+      ns.clickNoted = ns.clickNoted or {}
+      local nk = tostring(s.key) .. why
+      if ns.now() - (ns.clickNoted[nk] or -99) >= 10 then
+        ns.clickNoted[nk] = ns.now()
+        ns.Log(s.full .. " " .. why .. ": not casting.")
+      end
       return
     end
     if ns.ListLocked() then
@@ -547,6 +562,17 @@ end
 local function paintRows(b, size, preview)
   local GOOD, BAD, OFF = ns.Color("GOOD"), ns.Color("BAD"), ns.Color("OFF")
   local last = 0
+  -- v0.6.5: not enough mana for the left-click buff: rows dim and a click does nothing.
+  -- (Shift-click's own spell is checked on its own.)
+  local needMain, haveMana
+  local alt = ns.AltBuff and ns.AltBuff()
+  local needAlt
+  if not preview and b then
+    needMain, haveMana = ns.NeedMana(b)
+    needAlt = alt and ns.NeedMana(alt) or nil
+  end
+  ns.manaShort = needMain
+  ns.manaShortHave = haveMana
   for i = 1, 5 do
     local r, s = rows[i], ns.slots[i]
     if s and i <= size then
@@ -559,7 +585,7 @@ local function paintRows(b, size, preview)
       if (s.miss or 0) > 0 then r.tag:SetText("gone?")
       elseif s.has == true then r.tag:SetText("|TInterface\\RaidFrame\\ReadyCheck-Ready:14|t")
       else r.tag:SetText("") end
-      r:SetAlpha((ns.RowSpent(s) or ns.ListLocked()) and 0.4 or 1)
+      r:SetAlpha((ns.RowSpent(s) or ns.ListLocked() or needMain) and 0.4 or 1)
       -- Only a row that can be cast now gets its macros. Out of range or missing: no macro,
       -- so a click does nothing (PreClick then flashes the row and logs). Already has the
       -- main buff but not the Shift-click buff (v0.4.5): dimmed, plain left does nothing,
@@ -568,6 +594,12 @@ local function paintRows(b, size, preview)
         ns.ArmMacro(r, nil, nil)          -- a sample: nothing to cast
       elseif s.inRange ~= false and (s.miss or 0) == 0 and not ns.ListLocked() then
         local plain, shiftSpell = rowSpells(s, b)
+        if needMain then plain = nil end
+        if alt then
+          if needAlt and shiftSpell == alt.name then shiftSpell = false end
+        elseif needMain then
+          shiftSpell = nil                       -- no alternate: Shift + left runs the main buff
+        end
         if plain or shiftSpell then ns.ArmMacro(r, s.full, plain, shiftSpell) else ns.ArmMacro(r, nil, nil) end
       else
         ns.ArmMacro(r, nil, nil)
@@ -647,19 +679,33 @@ function ns.LastPanelError() return lastPanelError end
 ns.PanelFrame = function() return panel end   -- v0.6.0: for the fade (Fade.lua)
 
 -- v0.6.0: "something changed" for the fade = a person who wasn't in the list a moment ago.
-local listedKeys = {}
+-- v0.6.5: ... or a listed person who has just become someone you can buff (came into range),
+-- and the window coming back after it was away (a group, instance, combat, dead, Quiet...).
+-- Before, only a brand new name counted, so someone listed out of range who walked up never
+-- woke the faded window, and a window that came back after a gate stayed faded.
+ns.LIST_WAKE_SECONDS = 3
+local listedKeys = {}            -- key -> true: could be buffed at the last scan
+local awayFromList = false       -- the list was not being built (a gate, a hide) since the last scan
+local function offerable(s)
+  return s.has ~= true and s.inRange ~= false and (s.miss or 0) == 0
+end
 local function noticeNewPeople()
   local now, fresh = {}, false
   for i = 1, 5 do
     local s = ns.slots[i]
-    if s and s.key then
+    if s and s.key and offerable(s) then
       now[s.key] = true
       if not listedKeys[s.key] then fresh = true end
     end
   end
   listedKeys = now
-  if fresh and ns.FadeWake then ns.FadeWake("panel") end
+  if awayFromList then
+    awayFromList = false
+    fresh = true                                          -- back from a gate: show it for a moment
+  end
+  if fresh and ns.FadeWake then ns.FadeWake("panel", ns.LIST_WAKE_SECONDS) end
 end
+function ns.ListAway() awayFromList = true; listedKeys = {} end
 -- ---------------------------------------------------------------------
 -- v0.6.3: "Show with friendly target" (setting panelTargetShow, default OFF).
 --
@@ -796,6 +842,7 @@ function ns.RefreshPanel(force, manual)
         or (targetMode and not pinned and not manualSession) then
       paintRows(b or {}, 0)
       panel:Hide()
+      awayFromList = true; listedKeys = {}
       if manual then ns.GateSummary(userWants and why or "you hid the Merci window (/merci shows it)", true) end
       return
     end
@@ -818,7 +865,9 @@ function ns.RefreshPanel(force, manual)
       local size = math.max(1, math.min(5, ns.Get("listSize") or 4))
       used = paintRows(b, size)
       local low, pct = ns.LowMana()
-      if low then
+      if ns.manaShort and used > 0 then
+        setStatus("Low mana: " .. ns.manaShort .. " needed, " .. tostring(ns.manaShortHave) .. " left", ns.Color("BAD"))
+      elseif low then
         local c = ns.Color("BAD")
         setStatus("Low mana (" .. pct .. "%)", c)
       elseif used == 0 then
@@ -830,6 +879,7 @@ function ns.RefreshPanel(force, manual)
     else
       paintRows(b or {}, 0)
       ns.panelRowCount = 0
+      awayFromList = true; listedKeys = {}
       if manual then ns.GateSummary(why, true) end
       local c = ns.Color("WARN")
       if quiet then
@@ -943,6 +993,22 @@ end)
 ns.On("NAME_PLATE_UNIT_ADDED", plateChanged)
 ns.On("NAME_PLATE_UNIT_REMOVED", plateChanged)
 ns.On("PLAYER_REGEN_ENABLED", soon)
+-- v0.6.5: mana changes redraw the rows only when "enough mana for the buff" flips, at most twice a second.
+local lastPowerCheck, lastShort = 0, nil
+ns.On("UNIT_POWER_UPDATE", function(_, unit)
+  if unit ~= "player" then return end
+  local t = ns.now()
+  if t - lastPowerCheck < 0.5 then return end
+  lastPowerCheck = t
+  local b = ns.CurrentBuff()
+  if not b or not panel or not panel:IsShown() then return end
+  local short = ns.NeedMana(b) ~= nil
+  if short ~= lastShort then
+    lastShort = short
+    if not InCombatLockdown() then ns.RefreshPanel() end
+  end
+end)
+ns.On("PLAYER_REGEN_DISABLED", function() awayFromList = true; listedKeys = {} end)
 ns.On("GROUP_ROSTER_UPDATE", soon)
 ns.On("PLAYER_ENTERING_WORLD", soon)
 ns.On("ZONE_CHANGED_NEW_AREA", soon)
