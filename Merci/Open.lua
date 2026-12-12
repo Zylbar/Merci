@@ -132,7 +132,7 @@ function ns.ForceVisible()
   if a and a < 0.05 and f.SetAlpha and not InCombatLockdown() then
     -- v0.6.5: bring it back to the Opacity setting (it used to jump to 100%), and say WHY it was
     -- at 0: usually Daylight UI's fade resting where Visible says (Only when something changes, or
-    -- Fade until mouseover, rests at Faded opacity, 0% by default; a campfire hushes it too).
+    -- Fade until mouseover, rests at Faded opacity, 20% by default since 0.6.6; a campfire hushes it to 0).
     f:SetAlpha(op > 0.05 and op or 1)
     local mode = ns.Get(ns.FADE_PATH.panel .. ".mode")
     local why

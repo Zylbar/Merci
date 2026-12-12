@@ -428,9 +428,9 @@ ns.DEFAULTS = {
   promptTimeout = 10,       -- v0.6.0: seconds a thanks waits in the approval box (0 = never)
   -- v0.6.0: Daylight UI's fade choices for the buff list and the thanks prompt (DUI's own
   -- fields and defaults). mode "never" = Always shown, so nothing changes until you pick a fade.
-  -- Without Daylight UI only `opacity` is used.
-  fadePanel  = { opacity = 1, mode = "never", alpha = 0, mouseover = true, target = false, targetEnemy = false, delay = 4.5 },
-  fadeThanks = { opacity = 1, mode = "never", alpha = 0, mouseover = true, target = false, targetEnemy = false, delay = 4.5 },
+  -- Without Daylight UI only `opacity` is used. (v0.6.6: Faded opacity default 20%, was 0%)
+  fadePanel  = { opacity = 1, mode = "never", alpha = 0.2, mouseover = true, target = false, targetEnemy = false, delay = 4.5 },
+  fadeThanks = { opacity = 1, mode = "never", alpha = 0.2, mouseover = true, target = false, targetEnemy = false, delay = 4.5 },
   -- v0.6.3: the Look & Feel page. panel* = the buff window, thanks* = the thanks window; each
   -- has its OWN look settings (Daylight UI's fade choices are fadePanel / fadeThanks above).
   panelScale = 1,            -- 0.5..2

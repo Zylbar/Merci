@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.6 (unreleased)
+
+- **Faded opacity defaults to 20%** (was 0%) for the buff window and the thanks window, so a window at rest in "Only when something changes" or "Fade until mouseover" stays faintly visible and easy to find. Anyone who has not set Faded opacity gets 20%. With Daylight UI, only values that differ from the default are saved, so a Faded opacity left at the old 0% was never saved and now becomes 20%, and a 0% you chose on purpose cannot be told apart from that and becomes 20% too; set it back to 0% if you want it invisible when faded. Any other saved value is kept. Without Daylight UI, a 0% that was set by hand stays 0%.
+
 ## 0.6.5 (2026-12-11)
 
 - **A faded or hidden buff window comes back.** The window used to wake only for a name that was new in the list. Someone already listed (out of range, red dot) who walked into range never woke it, and a window that returned after a gate (combat, a group or raid, an instance, dead, Quiet) stayed faded at its resting opacity because the same people were still listed. Now the fade wakes (about 3 seconds, then Visible and Delay apply as usual) when someone becomes buffable: a new name, or a listed player coming into range. It wakes as well whenever the list comes back after it was away, and when a gate clears. People who already have the buff do not wake it. A stuck window can no longer be invisible with the mouse on it: if Daylight UI's fade has not shown it half a second after the mouse arrives, Merci sets its opacity itself. Leaving a city or an inn wakes it too.
