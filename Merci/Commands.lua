@@ -42,8 +42,9 @@ function ns.Status()
   if ns.PanelForced and ns.PanelForced() then fade = fade .. ", kept visible after /merci" end
   lines[#lines + 1] = "Buff window: " .. state .. " | " .. fade .. " | rows: " .. tostring(ns.panelRowCount or 0)
   if ns.TargetModeOn and ns.TargetModeOn() then
-    lines[#lines + 1] = "Show with friendly target: on" .. (ns.TargetKey and ns.TargetKey() and " (a target is pinned)" or " (no eligible target)")
-      .. (ns.db().hidden and "; /merci hide is in effect, /merci opens it" or "")
+    lines[#lines + 1] = "Show with friendly target: on" .. (ns.TargetKey and ns.TargetKey() and " (a target is pinned on top" ..
+      ((ns.TargetOnly and ns.TargetOnly()) and ", and it is what opened the window)" or ")") or " (no eligible target; the window follows the normal rules)")
+      .. (ns.db().hidden and "; /merci hide is in effect: a friendly target opens it for that target only, /merci opens it for good" or "")
   end
   lines[#lines + 1] = "Commands: /merci options, /merci log, /merci why, /merci help"
   for _, l in ipairs(lines) do ns.Print(l) end

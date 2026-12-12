@@ -442,7 +442,7 @@ ns.DEFAULTS = {
   panelBg = true,            -- background on / off
   panelBgAlpha = 0.9,        -- background opacity (used without Daylight UI's look settings)
   panelLook = PANEL_LOOK,    -- Daylight UI's look table (nil without it); .global = "Use Daylight UI global style"
-  panelTargetShow = false,   -- v0.6.3: "Show with friendly target" (Panel.lua). Off = the list as before.
+  panelTargetShow = false,   -- v0.6.3: "Show with friendly target" (Panel.lua). Off = the normal rules. On (v0.6.6): a friendly target is pinned on top and opens a closed window; see Panel.lua.
   thanksScale = 1,
   thanksFont = "general",
   thanksTextSize = 13,

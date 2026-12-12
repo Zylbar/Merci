@@ -159,7 +159,9 @@ function ns.SavedValues()
     "fade mode=" .. v(ns.Get(ns.FADE_PATH.panel .. ".mode")),
     "scale setting=" .. v(ns.Get("panelScale")),
     "faded opacity=" .. v(ns.Get(ns.FADE_PATH.panel .. ".alpha")),
-    "show with friendly target=" .. v(ns.TargetModeOn and ns.TargetModeOn() or false),
+    "friendly-target trigger=" .. ((ns.TargetModeOn and ns.TargetModeOn()) and
+      ("on (target pinned: " .. ((ns.TargetKey and ns.TargetKey()) and "yes" or "no") ..
+       ", window open only because of the target: " .. ((ns.TargetOnly and ns.TargetOnly()) and "yes" or "no") .. ")") or "off"),
   }
   local gon, gwhy = ns.Gate()
   out[#out + 1] = "gate=" .. (gon and "open" or ("closed (" .. v(gwhy) .. ")"))
@@ -334,7 +336,7 @@ end
 -- again, after the Delay, when the mouse leaves. A window that is not under the mouse is never
 -- touched, and a window Merci wants hidden for a real reason stays hidden: combat, a gate (off,
 -- dead, group, instance, inn, city), Quiet, "/merci hide" and the X (the saved hidden flag), and
--- target mode without an eligible target.
+-- (v0.6.6: target mode no longer hides it).
 -- Merci does not switch the mouse off on a faded window, so clicks on it still land on it: the
 -- rows are its secure buttons and turning them off would be a protected change. The window is
 -- only as big as itself, so nothing outside it is affected.
@@ -362,7 +364,6 @@ function ns.HoverAllowed(area)
     local on, why = ns.Gate()
     local softOpen = ns.ManualOpen() and (why == "in a city" or why == "at an inn")
     if not on and why ~= "friendly nameplates are off" and not softOpen then return false end
-    if ns.TargetModeOn and ns.TargetModeOn() and not (ns.TargetKey and ns.TargetKey()) and not ns.PanelForced() then return false end
     return true
   end
   return ns.PromptShown ~= nil and ns.PromptShown() == true                -- a thanks is waiting in the box
@@ -456,7 +457,8 @@ local function panelUp()
 end
 
 local function enterSoft()
-  saved = { shown = panelUp(), manual = ns.ManualOpen() }
+  -- v0.6.6: a window that is only up because a friendly is targeted was not "up" before
+  saved = { shown = panelUp() and not (ns.TargetOnly and ns.TargetOnly()), manual = ns.ManualOpen() }
   if ns.ManualOpen() then ns.EndManualOpen() end
   local f = panelFrame()
   if saved.shown and f and f.SetAlpha and not InCombatLockdown() then

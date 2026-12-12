@@ -724,29 +724,31 @@ local function noticeNewPeople()
 end
 function ns.ListAway() awayFromList = true; listedKeys = {} end
 -- ---------------------------------------------------------------------
--- v0.6.3: "Show with friendly target" (setting panelTargetShow, default OFF).
+-- "Show with friendly target" (setting panelTargetShow, default OFF). Reworked in v0.6.6.
 --
--- Off: nothing here runs; the window is the nearby list, as before.
--- On: the window is TARGET-DRIVEN. It opens when you target a friendly player the list would
--- offer (same rules as the list: a player, not you, friendly, alive, passes the level / class /
--- PvP filters, lacks your buff, is in range) while the gate allows it (not combat, dead, a group
--- or instance when those are on, quiet, plates on...). The target is pinned as the TOP row and
--- the other people the list would show follow below it, up to Max shown. It closes when the
--- target has your buff, the target is dropped, or it changes to someone not eligible. Changing
--- to another eligible friendly keeps it open with the new target on top (no hide / show, so no
--- flicker). Once open for a target it stays open while that target is briefly out of range
--- (the row just greys); it closes after TARGET_OOR_SECONDS out of range.
---
--- How it fits with the rest:
---   * The saved hidden flag (MerciDB.hidden) is NEVER written by target mode. It is the
---     player's own: "/merci hide" sets it, and while it is set target mode keeps the window
---     closed (an explicit choice is honored); a bare "/merci" clears it, as always.
---   * The close X in target mode only dismisses the window for the current target (until the
---     target changes); it does not set the hidden flag.
---   * "Visible" (Daylight UI's fade) still decides how solid a SHOWN window is: target mode
---     decides whether it is shown at all. Pinning a new target wakes the fade (like a new person
---     in the list), so the window is seen, then fades per Visible / Delay.
---   * A bare "/merci" still opens the window on purpose, kept for ns.FORCE_VISIBLE_SECONDS.
+-- Off: nothing here runs; the window is the nearby list.
+-- On: an ADDITIVE trigger, not a filter. With no target the window follows the normal rules
+-- (open, faded, or closed by the X, /merci hide, Quiet, a gate...), exactly as with the setting
+-- off. When you target a friendly player the list would offer (a player, not you, friendly,
+-- alive, passes the level / class / PvP filters, lacks your buff, is in range):
+--   * that player is pinned as the TOP row, the other people nearby follow (up to Max shown);
+--   * if the window would otherwise be closed (the X or /merci hide, a city or inn with the quiet
+--     option on), it OPENS for the target, even if Merci was never opened this session;
+--   * when the target is dropped, changes to someone who is not eligible, or gets your buff, the
+--     window goes back to the state it would have had anyway: if it was open (faded or not) it
+--     stays open, if only the target opened it, it closes again. Nothing is remembered; each
+--     refresh works out "would it be open without the target?". Switching from one eligible
+--     friendly to another keeps whatever state it was in.
+-- Rules that still apply:
+--   * Hard gates win (combat, group or raid, instance, dead, Merci off).
+--   * Quiet wins: a target does not open the window while Quiet is running.
+--   * A city or inn is a soft gate: targeting a friendly there counts as intent and opens it.
+--   * The saved hidden flag (MerciDB.hidden) is NEVER written by target mode.
+--   * The X on a window that only the target opened closes it for that target (no hidden flag);
+--     it opens again for the next target. The X on a window that was open anyway is the normal X
+--     (it sets the hidden flag) and also dismisses the current target.
+--   * "Visible" (Daylight UI's fade) still decides how solid a shown window is; a new pinned
+--     target wakes the fade for a moment.
 -- ---------------------------------------------------------------------
 ns.TARGET_OOR_SECONDS = 6
 local targetState = { key = nil, oorSince = nil, dismissed = nil }
@@ -774,7 +776,7 @@ function ns.TargetPick(b)
     end
   end
   if pick then
-    if targetState.key ~= pick.key and ns.FadeWake then ns.FadeWake("panel") end   -- seen for a moment, then Visible / Delay
+    if targetState.key ~= pick.key and ns.FadeWake then ns.FadeWake("panel", ns.LIST_WAKE_SECONDS or 3) end   -- seen for a moment, then Visible / Delay
     targetState.key = pick.key
   else
     targetState.key, targetState.oorSince = nil, nil
@@ -794,11 +796,18 @@ local function pinTarget(c, size)
 end
 
 -- ClosePanel(): the X on the window.
+-- v0.6.6: the window is "target only" when it is open just because a friendly is targeted
+-- (it would be closed without the target). The X then only dismisses it for that target. In every
+-- other case it is the ordinary X (saved hidden flag, ends a manual session); with target mode on
+-- it also dismisses the current target so the window does not pop straight back open.
+local targetOnly = false
+function ns.TargetOnly() return targetOnly end
 function ns.ClosePanel()
   if ns.SoftCancelRestore then ns.SoftCancelRestore() end
-  if ns.TargetModeOn() then
-    targetState.dismissed = targetState.key or targetState.dismissed
-    if ns.ForceClear then ns.ForceClear() end
+  if ns.TargetModeOn() and targetState.key then
+    targetState.dismissed = targetState.key
+  end
+  if ns.TargetModeOn() and targetOnly then
     ns.RefreshPanel(true)
     return
   end
@@ -842,12 +851,16 @@ function ns.RefreshPanel(force, manual)
     local plates = why == "friendly nameplates are off"
     -- v0.6.3: target mode. The pinned target (nil when the setting is off).
     local targetMode = ns.TargetModeOn()
-    local pinned = (targetMode and userWants and (on or ((why == "in a city" or why == "at an inn") and ns.ManualOpen and ns.ManualOpen()))) and ns.TargetPick(b) or nil
+    -- v0.6.6: the target is looked at whenever the gate is open or soft (a city or inn). Hard
+    -- gates and Quiet are never overridden. The saved hidden flag does not stop it either: a
+    -- friendly target opens a closed window.
+    local softGate = why == "in a city" or why == "at an inn"
+    local pinned = (targetMode and b and (on or softGate)) and ns.TargetPick(b) or nil
     if targetMode and not pinned and targetState.key then targetState.key = nil end
     -- v0.6.4: a manually opened window (bare /merci) stays: target mode and the soft city / inn
     -- quiet gates do not hide it. A hard gate ends the manual session.
     local manualSession = ns.ManualOpen and ns.ManualOpen() or false
-    local soft = why == "in a city" or why == "at an inn"
+    local soft = softGate
     if manualSession and not on and not soft and why ~= "friendly nameplates are off" and why ~= "quiet" then
       if ns.EndManualOpen then ns.EndManualOpen() end
       if ns.QuietHardGate then ns.QuietHardGate() end
@@ -856,8 +869,10 @@ function ns.RefreshPanel(force, manual)
     if ns.SoftFading and ns.SoftFading() and soft and userWants then
       return                                   -- v0.6.4: fading out on entering a city: leave it be
     end
-    if not userWants or (not on and not quiet and not plates and not (manualSession and soft))
-        or (targetMode and not pinned and not manualSession) then
+    -- Without the target: would the window be open? (the normal rules, unchanged by target mode)
+    local baseShow = userWants and (on or plates or (manualSession and soft))
+    targetOnly = (not baseShow) and pinned ~= nil
+    if not baseShow and not pinned then
       paintRows(b or {}, 0)
       panel:Hide()
       awayFromList = true; listedKeys = {}
@@ -868,7 +883,7 @@ function ns.RefreshPanel(force, manual)
     setBuffName(b and b.name or "")
     local used = 0
     platesBtn:SetShown(plates)
-    if on or (manualSession and soft) then
+    if on or (soft and (manualSession or pinned)) then
       local st = {}
       ns.UpdateModel(hold, st)
       local sizeNow = math.max(1, math.min(5, ns.Get("listSize") or 4))
@@ -991,6 +1006,7 @@ end
 
 -- SetShown(on): the player's own show/hide (/merci, the close X). Remembered.
 function ns.SetShown(on)
+  if not on and ns.TargetModeOn() and targetState.key then targetState.dismissed = targetState.key end
   if not on and ns.EndManualOpen then ns.EndManualOpen() end
   if not on and ns.SoftCancelRestore then ns.SoftCancelRestore() end
   ns.db().hidden = not on

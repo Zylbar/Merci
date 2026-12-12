@@ -229,7 +229,7 @@ local function windowBox(area)
   end
   if isPanel then
     add({ type = "toggle", key = "panelTargetShow", label = "Show with friendly target",
-      desc = "Off (the default): the buff window shows the people nearby, as before. On: it opens when you target a friendly player you could buff (same rules as the list: missing your buff, in range), with that player on the top row and the other people nearby below. It closes when you buff them, drop the target, or target someone who can't be buffed. /merci hide keeps it closed; /merci opens it for a while." })
+      desc = "Off (the default): the buff window follows its normal rules. On: targeting a friendly player you could buff (missing your buff, in range) puts them on the top row of the list, and opens the window if it was closed (even in a city or inn, but not during Quiet, in combat, in a group or when Merci is off). When you drop the target, switch to someone who can't be buffed, or buff them, the window goes back to how it was: still open if it was open, closed again if only the target opened it. With no target it never hides the window. The X on a window the target opened closes it for that target only." })
   end
   if delay then add(delay) end
 
