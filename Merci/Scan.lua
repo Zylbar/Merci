@@ -357,32 +357,44 @@ function ns.SummaryText(st)
   return table.concat(parts, "; ")
 end
 
-local lastSummary, lastSummaryAt = nil, -100
--- v0.6.5: what makes two summaries "the same": the reasons named, not the counts (a nameplate
--- more or less, a row kept a few seconds), so a quiet scene prints once, then at most once a
--- minute. A Rescan (manual) always prints.
-local function summarySig(text)
-  text = text:gsub(" %(kept a few seconds from earlier scans%)", ""):gsub("; rows shown %d+", "")
-  return (text:gsub("%d+", "#"))
+-- v0.6.6: a summary is "the same" when it names the same reasons. Numbers (counts, your level,
+-- limits), plurals ("1 nameplate" / "2 nameplates"), "full name taken from: guid/cache" and the
+-- "kept a few seconds" suffix are ignored. In 0.6.5 only digits were replaced, so "nameplate"
+-- and "nameplates" were different keys and alternating counts printed every few seconds.
+-- Each key prints at most once a minute (a Rescan always prints), remembered per key, so two
+-- alternating reasons are held back too. A "List:" gate line and a "List empty:" line are
+-- different keys.
+ns.SUMMARY_REPEAT = 60
+local summaryPrinted = {}          -- key -> time it was last printed
+local function summaryKey(prefix, st, text)
+  if st then
+    local r = {}
+    for _, x in ipairs(REASONS) do if (st[x[1]] or 0) > 0 then r[#r + 1] = x[2] end end
+    for _, x in ipairs(LIVE) do if (st[x[1]] or 0) > 0 then r[#r + 1] = x[2] end end
+    return prefix .. "|reasons:" .. table.concat(r, ",")
+  end
+  return prefix .. "|" .. (text:gsub("%d+", "#"):gsub("nameplates", "nameplate"):gsub("plates", "plate"))
 end
-local function sameAsLast(text, manual)
-  local sig = summarySig(text)
-  if not manual and sig == lastSummary and ns.now() - lastSummaryAt < 60 then return true end
-  lastSummary, lastSummaryAt = sig, ns.now()
+local function heldBack(key, manual)
+  local now = ns.now()
+  if not manual and summaryPrinted[key] and now - summaryPrinted[key] < ns.SUMMARY_REPEAT then return true end
+  summaryPrinted[key] = now
   return false
 end
 -- LogSummary(st, manual): writes the summary; repeats held back (see above).
 function ns.LogSummary(st, manual)
   local text = ns.SummaryText(st)
-  if sameAsLast(text, manual) then return end
-  ns.Log((manual and "Rescan: " or "List empty: ") .. text)
+  local prefix = manual and "Rescan: " or "List empty: "
+  if heldBack(summaryKey(prefix, st, text), manual) then return end
+  ns.Log(prefix .. text)
 end
 
 -- GateSummary(why, manual): the list is not scanning at all; say why.
 function ns.GateSummary(why, manual)
   local text = "not scanning: " .. tostring(why)
-  if sameAsLast(text, manual) then return end
-  ns.Log((manual and "Rescan: " or "List: ") .. text)
+  local prefix = manual and "Rescan: " or "List: "
+  if heldBack(summaryKey(prefix, nil, text), manual) then return end
+  ns.Log(prefix .. text)
 end
 
 -- FindUnit(c): the nameplate token showing this person right now (numbers shuffle).

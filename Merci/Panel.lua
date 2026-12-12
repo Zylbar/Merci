@@ -174,10 +174,22 @@ end
 local function rowPreClick(self, button)
   -- Wrapped in pcall: an error here must never stop the secure click.
   local ok, err = pcall(function()
-    if button ~= nil and button ~= "LeftButton" then return end   -- right-click: nothing, no lock
+    -- v0.6.6: every click on a row gets an outcome line, at least in the debug log.
+    local who = "row " .. tostring(self.index)
+    if button ~= nil and button ~= "LeftButton" then
+      ns.Debug("click on " .. who .. ", button " .. tostring(button) .. ": ignored (only a left-click casts)")
+      return
+    end
     local s = ns.slots[self.index]
     local b = ns.CurrentBuff()
-    if InCombatLockdown() or not s or not b then return end
+    if s then who = who .. " (" .. tostring(s.full) .. ")" end
+    if InCombatLockdown() then ns.Debug("click on " .. who .. ": ignored, you are in combat"); return end
+    if not s then
+      ns.Debug("click on " .. who .. ": row is stale (nobody on it any more), refreshing the list")
+      if not InCombatLockdown() then ns.RefreshPanel() end
+      return
+    end
+    if not b then ns.Debug("click on " .. who .. ": ignored, no buff to offer"); return end
     local shift = shiftHeld()
     -- v0.6.5: every click on a row is noted first (debug), so a "not casting" line below always
     -- has its trigger beside it. This is a real click on the row (or another addon or a macro
@@ -215,6 +227,10 @@ local function rowPreClick(self, button)
       if ns.now() - (ns.clickNoted[nk] or -99) >= 10 then
         ns.clickNoted[nk] = ns.now()
         ns.Log(s.full .. " " .. why .. ": not casting.")
+      else
+        -- v0.6.6: a repeat within 10 s is not written to the normal log, but the debug log
+        -- still says what happened, so no click is silent.
+        ns.Debug("click on " .. who .. ": " .. why .. ", not casting (repeat within 10 s)")
       end
       return
     end
@@ -230,6 +246,7 @@ local function rowPreClick(self, button)
       shift = shift and alt ~= nil, spell = spell.name, altName = alt and alt.name or nil, mainName = b.name }
     ns.WatchResult(ns.pending)
     ns.Debug((shift and "Shift-click " or "click ") .. s.full, ns.ArmedText(self))
+    if not (plain or shiftSpell) then ns.Debug("click on " .. who .. ": nothing armed for this click") end
   end)
   if not ok then ns.Debug("PreClick error:", err) end
 end

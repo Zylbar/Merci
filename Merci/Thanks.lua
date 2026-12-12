@@ -572,13 +572,13 @@ end
 -- that matter to the player (a thanks sent, a cooldown, the ignore list...) are logged
 -- normally elsewhere.
 local whySeen = {}
--- v0.6.5: "own buff, not thanked: X" (debug only): each name at most once in 10 minutes. Drink,
+-- v0.6.5: "own buff, not thanked: X" (debug only): each name at most once in 10 minutes (v0.6.6: once per session). Drink,
 -- Food and weapon effects flicker on and off and used to fill the log.
 local ownSeen = {}
 local function ownNote(buff)
-  local now = ns.now()
-  if ownSeen[buff] and now - ownSeen[buff] < 600 then return end
-  ownSeen[buff] = now
+  -- v0.6.6: once per name per session (a reload starts again).
+  if ownSeen[buff] then return end
+  ownSeen[buff] = true
   ns.Debug("own buff, not thanked:", buff)
 end
 function ns.OwnNoteReset() wipe(ownSeen) end
