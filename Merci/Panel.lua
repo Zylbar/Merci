@@ -929,11 +929,34 @@ function ns.PreviewPanel(seconds)
   return true
 end
 
+local quietSaved = nil           -- v0.6.6: { manual, shown } from before Quiet (not saved across a reload)
+-- After Quiet: put back the manual session and wake the window if it was up before.
+local function restoreAfterQuiet()
+  local s = quietSaved
+  quietSaved = nil
+  if s and s.manual and ns.StartManualOpen then ns.StartManualOpen() end
+  local on, why = ns.Gate()
+  local up = ns.db().hidden ~= true and (on or why == "friendly nameplates are off"
+    or ((why == "in a city" or why == "at an inn") and ns.ManualOpen and ns.ManualOpen()))
+  if s and s.shown and up and ns.FadeWake then ns.FadeWake("panel", ns.LIST_WAKE_SECONDS or 3) end
+  local note
+  if ns.db().hidden == true then note = "the window stays hidden (you hid it)"
+  elseif not up then note = "the window stays hidden for now: " .. tostring(why)
+  elseif s and not s.shown then note = "the window was not up before Quiet"
+  else note = "buff window back as it was before Quiet" .. (s and s.manual and " (manual session)" or "") end
+  return note
+end
+ns.QuietSaved = function() return quietSaved end
+
 function ns.Quiet(minutes)
   minutes = tonumber(minutes) or tonumber(ns.Get("quietMinutes")) or 5
   minutes = math.max(1, math.min(60, minutes))
   ns.quietUntil = ns.now() + minutes * 60
-  if ns.SoftCancelRestore then ns.SoftCancelRestore() end
+  -- v0.6.6: Quiet only pauses the window. Remember whether a manual (/merci) session was running
+  -- and whether the window was up, and put that back when Quiet ends. Quiet no longer cancels the
+  -- city restore either: the state from before Quiet is what should come back.
+  quietSaved = { manual = ns.ManualOpen and ns.ManualOpen() or false,
+                 shown = panel ~= nil and panel:IsShown() == true }
   ns.Log("Quiet for", minutes, "min.")
   stopQuietTicker()
   -- one tick a second only while quiet, for the countdown; it also ends quiet on time
@@ -941,7 +964,8 @@ function ns.Quiet(minutes)
     if not ns.IsQuiet() then
       stopQuietTicker()
       ns.quietUntil = 0
-      ns.Log("Awake.")
+      local note = restoreAfterQuiet()
+      ns.Log("Awake:", note .. ".")
       ns.RefreshPanel()
       if ns.ResumeThanks then ns.ResumeThanks() end
     elseif not InCombatLockdown() then
@@ -956,7 +980,7 @@ function ns.Wake()
   local was = ns.IsQuiet()
   stopQuietTicker()
   ns.quietUntil = 0
-  if was then ns.Log("Awake.") end
+  if was then ns.Log("Awake:", restoreAfterQuiet() .. ".") end
   ns.RefreshPanel()
   if was and ns.ResumeThanks then ns.ResumeThanks() end
 end

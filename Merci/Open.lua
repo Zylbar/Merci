@@ -226,7 +226,7 @@ function ns.OpenFromCommand()
   -- when nothing else stops the window, so a group, for example, still refuses as before).
   local endedQuiet = false
   if ns.IsQuiet and ns.IsQuiet() and ns.Wake then
-    ns.Wake()
+    ns.Wake()                               -- v0.6.6: puts back the manual session from before Quiet
     endedQuiet = true
     ns.Log("/merci: Quiet ended early.")
   end
