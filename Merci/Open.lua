@@ -416,8 +416,8 @@ end)
 
 -- v0.6.4: combat is a hard gate. The refresh can't run in combat, so the combat-start event
 -- ends the manual-open session.
-ns.On("PLAYER_REGEN_DISABLED", function() if ns.ManualOpen() then ns.EndManualOpen() end end)
-ns.On("PLAYER_DEAD", function() if ns.ManualOpen() then ns.EndManualOpen(); if ns.RefreshPanel then ns.RefreshPanel() end end end)
+ns.On("PLAYER_REGEN_DISABLED", function() if ns.ManualOpen() then ns.EndManualOpen() end; if ns.QuietHardGate then ns.QuietHardGate() end end)
+ns.On("PLAYER_DEAD", function() if ns.ManualOpen() then ns.EndManualOpen(); if ns.RefreshPanel then ns.RefreshPanel() end end; if ns.QuietHardGate then ns.QuietHardGate() end end)
 
 -- ---------------------------------------------------------------------
 -- v0.6.4: entering / leaving a city or inn with "Quiet in cities" / "Quiet at inns".

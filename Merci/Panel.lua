@@ -850,6 +850,7 @@ function ns.RefreshPanel(force, manual)
     local soft = why == "in a city" or why == "at an inn"
     if manualSession and not on and not soft and why ~= "friendly nameplates are off" and why ~= "quiet" then
       if ns.EndManualOpen then ns.EndManualOpen() end
+      if ns.QuietHardGate then ns.QuietHardGate() end
       manualSession = false
     end
     if ns.SoftFading and ns.SoftFading() and soft and userWants then
@@ -934,7 +935,8 @@ local quietSaved = nil           -- v0.6.6: { manual, shown } from before Quiet 
 local function restoreAfterQuiet()
   local s = quietSaved
   quietSaved = nil
-  if s and s.manual and ns.StartManualOpen then ns.StartManualOpen() end
+  -- a hard gate that happened during Quiet (combat, death) ended the session: leave it ended
+  if s and s.manual and not s.hardEnded and ns.StartManualOpen then ns.StartManualOpen() end
   local on, why = ns.Gate()
   local up = ns.db().hidden ~= true and (on or why == "friendly nameplates are off"
     or ((why == "in a city" or why == "at an inn") and ns.ManualOpen and ns.ManualOpen()))
@@ -947,6 +949,8 @@ local function restoreAfterQuiet()
   return note
 end
 ns.QuietSaved = function() return quietSaved end
+-- called when a hard gate ends the manual session
+function ns.QuietHardGate() if quietSaved then quietSaved.hardEnded = true end end
 
 function ns.Quiet(minutes)
   minutes = tonumber(minutes) or tonumber(ns.Get("quietMinutes")) or 5
