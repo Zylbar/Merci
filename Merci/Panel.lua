@@ -1028,7 +1028,27 @@ ns.On("PLAYER_LOGIN", function()
   -- A wrapper: the game passes the ticker object to the callback, which must not count as "force".
   ticker = C_Timer.NewTicker(ns.TICK, function() ns.RefreshPanel() end)
   ns.RefreshPanel()
+  -- v0.6.6: autostart. A moment later, so the panel is built and joined to Daylight UI's fade
+  -- (Fade.lua registers it in its own PLAYER_LOGIN handler): show the list woken, so it is seen
+  -- and then fades after the Delay. No manual session: the normal gates (city / inn quiet,
+  -- combat, group...) and the saved hidden flag decide as usual.
+  C_Timer.After(1, function() if ns.LoginShow then ns.LoginShow() end end)
 end)
+
+-- LoginShow(): "Show buff list at login". Buff classes only.
+function ns.LoginShow()
+  if not ns.CurrentBuff() then return end
+  if ns.Get("panelLoginShow") == false then ns.Log("Login: show buff list at login is off."); return end
+  if ns.db().hidden == true then ns.Log("Login: the buff list stays closed, it was closed with the X or /merci hide."); return end
+  ns.RefreshPanel()
+  if panel and panel:IsShown() then
+    if ns.FadeWake then ns.FadeWake("panel", ns.LIST_WAKE_SECONDS or 3) end
+    ns.Log("Login: the buff list opened at login and will fade after the Delay.")
+  else
+    local _, why = ns.Gate()
+    ns.Log("Login: the buff list did not open at login: " .. tostring(why) .. ".")
+  end
+end
 local function soon()
   C_Timer.After(0.2, function()
     -- v0.3: don't Show() here first. The refresh below shows the panel itself when Merci

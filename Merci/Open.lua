@@ -163,6 +163,7 @@ function ns.SavedValues()
       ("on (target pinned: " .. ((ns.TargetKey and ns.TargetKey()) and "yes" or "no") ..
        ", window open only because of the target: " .. ((ns.TargetOnly and ns.TargetOnly()) and "yes" or "no") .. ")") or "off"),
   }
+  out[#out + 1] = "show at login=" .. v(ns.Get("panelLoginShow") ~= false)
   local gon, gwhy = ns.Gate()
   out[#out + 1] = "gate=" .. (gon and "open" or ("closed (" .. v(gwhy) .. ")"))
   local camp = ns.CampfireState()

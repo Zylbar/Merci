@@ -41,6 +41,9 @@ function ns.Status()
   if ns.fadeJoined then fade = fade .. " (Daylight UI's fade)" end
   if ns.PanelForced and ns.PanelForced() then fade = fade .. ", kept visible after /merci" end
   lines[#lines + 1] = "Buff window: " .. state .. " | " .. fade .. " | rows: " .. tostring(ns.panelRowCount or 0)
+  if b then
+    lines[#lines + 1] = "Show buff list at login: " .. (ns.Get("panelLoginShow") ~= false and "on" or "off") .. " (/merci options, Look & Feel)"
+  end
   if ns.TargetModeOn and ns.TargetModeOn() then
     lines[#lines + 1] = "Show with friendly target: on" .. (ns.TargetKey and ns.TargetKey() and " (a target is pinned on top" ..
       ((ns.TargetOnly and ns.TargetOnly()) and ", and it is what opened the window)" or ")") or " (no eligible target; the window follows the normal rules)")
@@ -100,7 +103,12 @@ ns.On("PLAYER_LOGIN", function()
   if ns.SetsReport then ns.SetsReport() end   -- v0.4.7: problems in Sets.lua, one chat line each
   -- v0.4.2: one welcome line in chat, with a tip about an action bar macro.
   if ns.CurrentBuff() then
-    ns.Print(ns.VERSION .. " loaded. Tip: make a macro with /merci and put it on an action bar to open the buff list.")
+    -- v0.6.6: autostart. /merci on its own opens the list; the options are at /merci options.
+    if ns.Get("panelLoginShow") ~= false then
+      ns.Print(ns.VERSION .. " loaded. Autostart is on: the buff list opens at login and fades. To change it, type /merci options and open Look & Feel.")
+    else
+      ns.Print(ns.VERSION .. " loaded. Autostart is off: to turn on showing the buff list at login, type /merci options and open Look & Feel.")
+    end
   else
     ns.Print(ns.VERSION .. " loaded. Your class has no buff to offer, so /merci shows Merci's status. Thanks still works.")
   end

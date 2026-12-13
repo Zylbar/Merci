@@ -228,6 +228,9 @@ local function windowBox(area)
     if row.key and row.key:match("%.delay$") then delay = row else add(row) end
   end
   if isPanel then
+    -- v0.6.6: autostart
+    add({ type = "toggle", key = "panelLoginShow", label = "Show buff list at login",
+      desc = "On (the default): after you log in or reload, the buff list opens and shows itself for a moment, then fades to the Faded opacity, ready for a mouseover. The usual rules still apply: it stays away in a city or inn with the quiet option on, in combat, in a group, and when you closed it with the X or /merci hide last time. Off: the list starts as it was left. Classes with no buff to offer never show the list." })
     add({ type = "toggle", key = "panelTargetShow", label = "Show with friendly target",
       desc = "Off (the default): the buff window follows its normal rules. On: targeting a friendly player you could buff (missing your buff, in range) puts them on the top row of the list, and opens the window if it was closed (even in a city or inn, but not during Quiet, in combat, in a group or when Merci is off). When you drop the target, switch to someone who can't be buffed, or buff them, the window goes back to how it was: still open if it was open, closed again if only the target opened it. With no target it never hides the window. The X on a window the target opened closes it for that target only." })
   end
