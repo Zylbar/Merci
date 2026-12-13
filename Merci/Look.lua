@@ -230,7 +230,14 @@ local function windowBox(area)
   if isPanel then
     -- v0.6.6: autostart
     add({ type = "toggle", key = "panelLoginShow", label = "Show buff list at login",
-      desc = "On (the default): after you log in or reload, the buff list opens and shows itself for a moment, then fades to the Faded opacity, ready for a mouseover. The usual rules still apply: it stays away in a city or inn with the quiet option on, in combat, in a group, and when you closed it with the X or /merci hide last time. Off: the list starts as it was left. Classes with no buff to offer never show the list." })
+      desc = "On (the default): after you log in or reload, the buff list opens and shows itself for a moment, then fades to the Faded opacity, ready for a mouseover. The usual rules still apply: it stays away in a city or inn with the quiet option on, in combat, in a group, and when you closed it with the X or /merci hide last time. Off: the list stays closed until you type /merci. A change applies from the next login or reload. Classes with no buff to offer never show the list." })
+    -- v0.6.6: the tip under the checkbox, shown while it is off
+    add({ type = "text", label = "Off: the list stays closed until you type /merci.",
+      hidden = function(get) return get("panelLoginShow") ~= false end })
+    add({ type = "toggle", key = "panelWakeRange", label = "Wake when someone buffable comes in range",
+      desc = "On (the default): a faded buff list brightens for a moment when someone you can buff comes in range or a new player appears in it. Off: a faded list stays faded until you mouse over it. Coming back after a fight, a group or a city still brightens it." })
+    add({ type = "text", label = "Off: a faded list stays faded until you mouse over it.",
+      hidden = function(get) return get("panelWakeRange") ~= false end })
     add({ type = "toggle", key = "panelTargetShow", label = "Show with friendly target",
       desc = "Off (the default): the buff window follows its normal rules. On: targeting a friendly player you could buff (missing your buff, in range) puts them on the top row of the list, and opens the window if it was closed (even in a city or inn, but not during Quiet, in combat, in a group or when Merci is off). When you drop the target, switch to someone who can't be buffed, or buff them, the window goes back to how it was: still open if it was open, closed again if only the target opened it. With no target it never hides the window. The X on a window the target opened closes it for that target only." })
   end

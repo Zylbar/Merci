@@ -164,6 +164,8 @@ ns.OPTIONS = { pages = {
 -- What happens when a setting changes (from DUI or the fallback page).
 function ns.OnSettingChanged(path)
   if path == "chaos" then C_Timer.After(0, ns.RelayoutOptions) end   -- the set rows dim / undim
+  -- v0.6.6: the tips under "Show buff list at login" and "Wake when someone buffable comes in range"
+  if path == "panelLoginShow" or path == "panelWakeRange" then C_Timer.After(0, ns.RelayoutOptions) end
   if ns.RefreshPanel then C_Timer.After(0, ns.RefreshPanel) end
   if ns.RefreshPrompt then C_Timer.After(0, ns.RefreshPrompt) end
   if ns.ApplyOpacity and type(path) == "string" and path:match("^fade") then ns.ApplyOpacity() end
@@ -285,10 +287,15 @@ function ns.FallbackRelayout()
   for _, r in ipairs(fbRows) do
     if r.Measure then r.Measure() end
     if r.Refresh then r.Refresh() end
-    r:ClearAllPoints()
-    r:SetPoint("TOPLEFT", fb.content, "TOPLEFT", 8, y)
-    r:SetPoint("RIGHT", fb.content, "RIGHT", -8, 0)
-    y = y - r:GetHeight() - 4
+    -- v0.6.6: a row hidden by its hidden(get) function takes no space (as in Daylight UI)
+    local hide = r.item and type(r.item.hidden) == "function" and r.item.hidden(ns.Get) == true
+    r:SetShown(not hide)
+    if not hide then
+      r:ClearAllPoints()
+      r:SetPoint("TOPLEFT", fb.content, "TOPLEFT", 8, y)
+      r:SetPoint("RIGHT", fb.content, "RIGHT", -8, 0)
+      y = y - r:GetHeight() - 4
+    end
   end
   fb.content:SetHeight(-y + 20)
 end

@@ -164,6 +164,8 @@ function ns.SavedValues()
        ", window open only because of the target: " .. ((ns.TargetOnly and ns.TargetOnly()) and "yes" or "no") .. ")") or "off"),
   }
   out[#out + 1] = "show at login=" .. v(ns.Get("panelLoginShow") ~= false)
+  out[#out + 1] = "wake on range=" .. v(not ns.WakeRangeOn or ns.WakeRangeOn())
+  if ns.SessionNotOpened and ns.SessionNotOpened() then out[#out + 1] = "not opened yet this session (autostart off; /merci opens it)" end
   local gon, gwhy = ns.Gate()
   out[#out + 1] = "gate=" .. (gon and "open" or ("closed (" .. v(gwhy) .. ")"))
   local camp = ns.CampfireState()
@@ -235,6 +237,7 @@ function ns.OpenFromCommand()
   end
   local clearedHidden = ns.db().hidden == true
   ns.db().hidden = false
+  if ns.SetSessionNotOpened then ns.SetSessionNotOpened(false) end   -- v0.6.6: opened for this session
   ns.StartManualOpen()
   local _, fixed = ns.ForceVisible()
   fixed = fixed or {}
@@ -299,7 +302,7 @@ function ns.ResetWindow(area)
   if ns.ApplyLook then ns.ApplyLook(area, true, true) end
   centerFrame(area, f, area == "panel" and 0 or 200)
   ns.db().pos[area] = nil
-  if area == "panel" then ns.db().posOwn = nil; ns.db().hidden = false end
+  if area == "panel" then ns.db().posOwn = nil; ns.db().hidden = false; if ns.SetSessionNotOpened then ns.SetSessionNotOpened(false) end end
   if f and f.SetScale then f:SetScale(1) end
   if area == "panel" then ns.ForceVisible() end
   if f and f.SetAlpha then f:SetAlpha(1) end
@@ -361,6 +364,9 @@ function ns.HoverAllowed(area)
   if ns.Get(ns.FADE_PATH[area] .. ".mouseover") == false then return false end
   if area == "panel" then
     if ns.db().hidden then return false end                              -- /merci hide, the X
+    -- v0.6.6: autostart off and not opened yet: the mouse does not open it (unless a friendly
+    -- target has opened it for now)
+    if ns.SessionNotOpened and ns.SessionNotOpened() and not (ns.TargetOnly and ns.TargetOnly()) then return false end
     if ns.IsQuiet and ns.IsQuiet() then return false end
     local on, why = ns.Gate()
     local softOpen = ns.ManualOpen() and (why == "in a city" or why == "at an inn")

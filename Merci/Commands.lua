@@ -43,6 +43,8 @@ function ns.Status()
   lines[#lines + 1] = "Buff window: " .. state .. " | " .. fade .. " | rows: " .. tostring(ns.panelRowCount or 0)
   if b then
     lines[#lines + 1] = "Show buff list at login: " .. (ns.Get("panelLoginShow") ~= false and "on" or "off") .. " (/merci options, Look & Feel)"
+      .. ((ns.SessionNotOpened and ns.SessionNotOpened()) and "; not opened yet this session, /merci opens it" or "")
+    lines[#lines + 1] = "Wake when someone buffable comes in range: " .. ((not ns.WakeRangeOn or ns.WakeRangeOn()) and "on" or "off") .. " (/merci options, Look & Feel)"
   end
   if ns.TargetModeOn and ns.TargetModeOn() then
     lines[#lines + 1] = "Show with friendly target: on" .. (ns.TargetKey and ns.TargetKey() and " (a target is pinned on top" ..
@@ -107,7 +109,7 @@ ns.On("PLAYER_LOGIN", function()
     if ns.Get("panelLoginShow") ~= false then
       ns.Print(ns.VERSION .. " loaded. Autostart is on: the buff list opens at login and fades. To change it, type /merci options and open Look & Feel.")
     else
-      ns.Print(ns.VERSION .. " loaded. Autostart is off: to turn on showing the buff list at login, type /merci options and open Look & Feel.")
+      ns.Print(ns.VERSION .. " loaded. Autostart is off: the buff list stays closed until you type /merci. To change it, type /merci options and open Look & Feel.")
     end
   else
     ns.Print(ns.VERSION .. " loaded. Your class has no buff to offer, so /merci shows Merci's status. Thanks still works.")

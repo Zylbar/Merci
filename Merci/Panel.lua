@@ -706,6 +706,13 @@ local awayFromList = false       -- the list was not being built (a gate, a hide
 local function offerable(s)
   return s.has ~= true and s.inRange ~= false and (s.miss or 0) == 0
 end
+-- v0.6.6: "Wake when someone buffable comes in range" (panelWakeRange, default on).
+function ns.WakeRangeOn() return ns.Get("panelWakeRange") ~= false end
+-- v0.6.6: "Show buff list at login" off: the list is "not opened yet this session" until a bare
+-- /merci (or /merci reset) opens it. Not saved, and not the saved hidden flag: a reload is a login.
+local sessionNotOpened = false
+function ns.SetSessionNotOpened(v) sessionNotOpened = v == true end
+function ns.SessionNotOpened() return sessionNotOpened and ns.CurrentBuff() ~= nil end
 local function noticeNewPeople()
   local now, fresh = {}, false
   for i = 1, 5 do
@@ -716,10 +723,14 @@ local function noticeNewPeople()
     end
   end
   listedKeys = now
+  local back = false
   if awayFromList then
     awayFromList = false
-    fresh = true                                          -- back from a gate: show it for a moment
+    back = true                                           -- back from a gate: show it for a moment
   end
+  -- v0.6.6: with the range wake off, newcomers and new names do not wake it; a return from a
+  -- gate still does (a restore, like leaving a city).
+  if back then fresh = true elseif not ns.WakeRangeOn() then fresh = false end
   if fresh and ns.FadeWake then ns.FadeWake("panel", ns.LIST_WAKE_SECONDS) end
 end
 function ns.ListAway() awayFromList = true; listedKeys = {} end
@@ -845,7 +856,9 @@ function ns.RefreshPanel(force, manual)
     end
     local on, why = ns.Gate()
     local b = ns.CurrentBuff()
-    local userWants = not ns.db().hidden
+    -- v0.6.6: autostart off: closed until a bare /merci this session, like the saved hidden flag
+    -- for the normal rules (a friendly target still opens it, for that target only).
+    local userWants = not ns.db().hidden and not ns.SessionNotOpened()
     -- v0.6.4: Quiet hides the buff window completely (it used to show "Quiet — m:ss").
     local quiet = false
     local plates = why == "friendly nameplates are off"
@@ -1027,6 +1040,8 @@ ns.On("PLAYER_LOGIN", function()
   end
   -- A wrapper: the game passes the ticker object to the callback, which must not count as "force".
   ticker = C_Timer.NewTicker(ns.TICK, function() ns.RefreshPanel() end)
+  -- v0.6.6: autostart off (buff classes): closed from the first frame, until a bare /merci.
+  if ns.CurrentBuff() and ns.Get("panelLoginShow") == false then ns.SetSessionNotOpened(true) end
   ns.RefreshPanel()
   -- v0.6.6: autostart. A moment later, so the panel is built and joined to Daylight UI's fade
   -- (Fade.lua registers it in its own PLAYER_LOGIN handler): show the list woken, so it is seen
@@ -1038,7 +1053,12 @@ end)
 -- LoginShow(): "Show buff list at login". Buff classes only.
 function ns.LoginShow()
   if not ns.CurrentBuff() then return end
-  if ns.Get("panelLoginShow") == false then ns.Log("Login: show buff list at login is off."); return end
+  if ns.Get("panelLoginShow") == false then
+    ns.SetSessionNotOpened(true)
+    ns.RefreshPanel()
+    ns.Log("Login: show buff list at login is off: the list stays closed until you type /merci.")
+    return
+  end
   if ns.db().hidden == true then ns.Log("Login: the buff list stays closed, it was closed with the X or /merci hide."); return end
   ns.RefreshPanel()
   if panel and panel:IsShown() then

@@ -444,6 +444,8 @@ ns.DEFAULTS = {
   panelLook = PANEL_LOOK,    -- Daylight UI's look table (nil without it); .global = "Use Daylight UI global style"
   panelTargetShow = false,   -- v0.6.3: "Show with friendly target" (Panel.lua). Off = the normal rules. On (v0.6.6): a friendly target is pinned on top and opens a closed window; see Panel.lua.
   panelLoginShow = true,   -- v0.6.6: "Show buff list at login" (autostart). Buff classes only: opens the list at login, woken, so it fades after the Delay. A saved hidden flag (X, /merci hide) wins.
+                           -- Off (v0.6.6): the list stays closed until a bare /merci this session (ns.SessionNotOpened, not the saved hidden flag).
+  panelWakeRange = true,   -- v0.6.6: "Wake when someone buffable comes in range". Off: newcomers, new names and a returning list do not wake a faded list; the mouse still does.
   thanksScale = 1,
   thanksFont = "general",
   thanksTextSize = 13,
