@@ -224,6 +224,13 @@ local function drawRow(parent, item)
   label:SetPoint("LEFT", 4, 0)
   label:SetWidth(260)
   label:SetText(item.label or "")
+  -- v0.6.7: a long label (e.g. "Chaos (all sets, but Vulgar is enabled separately)") wraps to two lines
+  -- in a taller row instead of running into the control or being cut off.
+  r.longLabel = item.type ~= "text" and item.type ~= "custom" and ns.ulen(item.label or "") > 34
+  if r.longLabel then
+    label:SetWordWrap(true); label:SetJustifyV("MIDDLE"); label:SetHeight(36)
+    r:SetHeight(40)
+  end
   if item.desc then
     r:EnableMouse(true)
     r:SetScript("OnEnter", function(self)
