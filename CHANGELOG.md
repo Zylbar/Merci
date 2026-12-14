@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.6 (unreleased)
+## 0.6.6 (2026-12-13)
 
 - **Faded opacity defaults to 20%** (was 0%) for the buff window and the thanks window, so a window at rest in "Only when something changes" or "Fade until mouseover" stays faintly visible and easy to find. Anyone who has not set Faded opacity gets 20%. With Daylight UI, only values that differ from the default are saved, so a Faded opacity left at the old 0% was never saved and now becomes 20%, and a 0% you chose on purpose cannot be told apart from that and becomes 20% too; set it back to 0% if you want it invisible when faded. Any other saved value is kept. Without Daylight UI, a 0% that was set by hand stays 0%.
 - **"List empty" repeats.** 0.6.5 still printed the summary every 10 to 20 seconds when the number of nameplates flipped between 1 and 2. It replaced only the numbers, so "1 nameplate visible, 1 player plate" and "2 nameplates visible, 2 player plates" counted as different summaries. Now a summary is compared by the reasons it names only: counts, plurals, "full name taken from: guid/cache" and the "kept a few seconds" suffix are ignored. Each set of reasons is written at most once a minute, and a Rescan still always prints.
