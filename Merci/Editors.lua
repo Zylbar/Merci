@@ -77,6 +77,7 @@ function ns.BuildSetsEditor(parent)
   ed.cur = nil              -- the set the New / Rename / Delete strip acts on (last one opened)
   ed.focusSet, ed.focusIdx = nil, 1   -- the line the preview shows
   ed.total = 400
+  ns.setsEditor = ed        -- the share window redraws it after an import
 
   -- The set the strip (rename / delete) works on.
   local function curSet()
@@ -160,6 +161,12 @@ function ns.BuildSetsEditor(parent)
         C_Timer.After(4, function() r.confirmAt = nil; ns.SetButtonText(r.restore, "Restore defaults") end)
       end
     end)
+    -- v0.6.7: Export set (never the locked set or Vulgar).
+    r.export = ns.Button(ed, "Export set", 22); r.export:SetWidth(100)
+    r.export:SetScript("OnClick", function()
+      local ok, why = ns.ShareShowExport("set", r.setId)
+      if not ok then ed.say("Can't export: " .. tostring(why) .. ".", true) end
+    end)
     return r
   end
 
@@ -172,6 +179,7 @@ function ns.BuildSetsEditor(parent)
     local c = ns.Color(bad and "WARN" or "LABEL")
     ed.msg:SetTextColor(c[1], c[2], c[3])
   end
+  ed.say = say
   ed.new = ns.Button(ed, "New set", 22); ed.new:SetWidth(80)
   ed.new:SetScript("OnClick", function()
     local id, why = ns.CreateSet(ed.nameInput:GetText())
@@ -206,6 +214,14 @@ function ns.BuildSetsEditor(parent)
       C_Timer.After(4, function() ns.SetButtonText(ed.delete, "Delete set") end)
     end
   end)
+  -- v0.6.7: share your sets as text (Export / Import), like Daylight UI's profile sharing.
+  ed.exportAll = ns.Button(ed, "Export all", 22); ed.exportAll:SetWidth(100)
+  ed.exportAll:SetScript("OnClick", function()
+    local ok, why = ns.ShareShowExport("all")
+    if not ok then say("Can't export: " .. tostring(why) .. ".", true) end
+  end)
+  ed.import = ns.Button(ed, "Import", 22); ed.import:SetWidth(80)
+  ed.import:SetScript("OnClick", function() ns.ShareShowImport() end)
   ed.which = ns.Text(ed, "small", "LEFT")
 
   -- ---- one block per line (made as needed, reused when sets open / close) ----
@@ -309,7 +325,13 @@ function ns.BuildSetsEditor(parent)
     k.only:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     k.onlyHint = ns.Text(k, "small", "LEFT")
     k.onlyHint:SetPoint("LEFT", k.only, "RIGHT", 8, 0)
-    k.onlyHint:SetPoint("RIGHT", k, "RIGHT", -6, 0)
+    k.share = ns.Button(k, "Export line", 20); k.share:SetWidth(84)
+    k.share:SetPoint("TOPRIGHT", k, "TOPRIGHT", -6, -(2 + 62 + 4 + 20 + 9 - 1))
+    k.share:SetScript("OnClick", function()
+      local ok, why = ns.ShareShowExport("line", k.setId, k.index)
+      if not ok then ed.say("Can't export: " .. tostring(why) .. ".", true) end
+    end)
+    k.onlyHint:SetPoint("RIGHT", k.share, "LEFT", -6, 0)
     k.only:HookScript("OnTextChanged", function(self, user)
       if not user or k.busy then return end
       local set = mySet(); if not set or set.locked then return end
@@ -434,6 +456,7 @@ function ns.BuildSetsEditor(parent)
             k.ro:SetShown(locked)
             k.sex:SetShown(not locked); k.join:SetShown(not locked); k.del:SetShown(not locked)
             k.only:SetShown(not locked); k.onlyLabel:SetShown(not locked); k.onlyHint:SetShown(not locked)
+            k.share:SetShown(ns.ShareExportable(set) and true or false)
             k.meta:SetShown(locked)
             if locked then
               k.ro:SetText(t.text or "")
@@ -458,13 +481,16 @@ function ns.BuildSetsEditor(parent)
           r.add:SetAlpha(#lines >= ns.MAX_TEMPLATES and 0.4 or 1)
           r.restore:ClearAllPoints(); r.restore:SetPoint("LEFT", r.add, "RIGHT", 8, 0)
           r.restore:SetShown((set.builtin and not set.locked) and true or false)
+          r.export:ClearAllPoints()
+          r.export:SetPoint("LEFT", (set.builtin and not set.locked) and r.restore or r.add, "RIGHT", 8, 0)
+          r.export:SetShown(ns.ShareExportable(set) and #lines > 0)
           if not set.locked then y = y + 30 end
           y = y + 6
         else
-          r.info:Hide(); r.add:Hide(); r.restore:Hide()
+          r.info:Hide(); r.add:Hide(); r.restore:Hide(); r.export:Hide()
         end
       elseif r then
-        r:Hide(); r.info:Hide(); r.add:Hide(); r.restore:Hide()
+        r:Hide(); r.info:Hide(); r.add:Hide(); r.restore:Hide(); r.export:Hide()
       end
     end
     -- blocks no set uses now
@@ -480,6 +506,10 @@ function ns.BuildSetsEditor(parent)
     ed.rename:SetShown(own and true or false)
     ed.delete:SetShown(own and true or false)
     ed.new:SetAlpha(#ns.db().custom >= ns.MAX_SETS and 0.4 or 1)
+    y = y + 28
+    -- v0.6.7: Export all / Import, on their own row under New set
+    ed.exportAll:ClearAllPoints(); ed.exportAll:SetPoint("TOPLEFT", ed, "TOPLEFT", 0, -y)
+    ed.import:ClearAllPoints(); ed.import:SetPoint("LEFT", ed.exportAll, "RIGHT", 6, 0)
     y = y + 28
     ed.which:ClearAllPoints(); ed.which:SetPoint("TOPLEFT", ed, "TOPLEFT", 0, -y)
     ed.which:SetText(own and ("Rename and Delete act on: " .. cur.name) or "")

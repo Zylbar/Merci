@@ -20,6 +20,7 @@ Panel.lua
 Thanks.lua
 Fade.lua
 Editors.lua
+Share.lua
 Options.lua
 Open.lua
 Commands.lua
