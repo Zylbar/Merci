@@ -13,12 +13,15 @@
 --   K <line|set|all>                     what was exported
 --   S <name> <count>                     a set, then its lines:
 --   L <sex> <join 0|1> <class> <race> <faction> <text; line breaks as \1>
+--   P <key> <value>                      one setting (a "setup" string only; see SETTINGS below)
+--   T <1|0> <set name>                   a set's tick (a "setup" string only)
 --   E <sets> <lines> <check>             the end: counts and an Adler-32 check of everything before it
 -- The end record is how a cut-off or edited string is noticed. "!MERCI2_" would be a later format.
 --
 -- Reading is strict: a fixed record schema, size and count limits, every text cleaned the same way
 -- the editor cleans it, and nothing in the string can name a set id, switch a set on, or touch the
--- Vulgar confirmation. Imported sets always start unticked.
+-- Vulgar confirmation. Imported sets always start unticked, unless you also import a shared
+-- setup's ticks (your choice in the import window; an import never ticks Vulgar).
 local _, ns = ...
 if ns.off then return end
 
@@ -124,6 +127,113 @@ local function split(s, sep)
 end
 
 -- ---------------------------------------------------------------------
+-- SETTINGS: the only settings a string can carry (a whitelist; any other key is ignored).
+-- Left out on purpose: window positions and sizes (scale), fonts, anything per character or for
+-- your own class (the buff to offer, the Shift-click buff), the on/off master switch, the debug
+-- flag, the do-not-thank names, window hidden / Quiet state, migration flags, and every secret.
+-- Each entry: key, t = "bool" | "int" | "num" | "enum", a / b = the range or the allowed words,
+-- need = "look" (Daylight UI's look table) or "fade" (Daylight UI's fade engine).
+-- ---------------------------------------------------------------------
+local specs, specByKey
+local function buildSpecs()
+  local list = {}
+  local function add(key, t, a, b, need) list[#list + 1] = { key = key, t = t, a = a, b = b, need = need } end
+  local function words(...) local w = {} for _, x in ipairs({ ... }) do w[x] = true end return w end
+  local function wordsOf(t) local w = {} for _, x in ipairs(t) do w[x] = true end return w end
+  -- thanks
+  add("thanks", "bool"); add("thankInGroups", "bool")
+  add("thanksMode", "enum", words("approved", "automatic"))
+  add("promptTimeout", "int", 0, 15)
+  add("channel", "enum", wordsOf(ns.CHANNELS))
+  add("msgMode", "enum", words("random", "cycle", "fixed"))
+  add("cooldown", "int", 0, 60)
+  add("chaos", "bool"); add("ignoreListSkip", "bool")
+  for _, c in ipairs(ns.CLASSES) do add("dntClass." .. c, "bool") end
+  -- buffing
+  add("minLevel", "int", 1, 60); add("maxAbove", "int", 0, 60); add("maxBelow", "int", 0, 60)
+  add("skipPvP", "bool"); add("offInInstances", "bool"); add("quietInCities", "bool"); add("quietAtInns", "bool")
+  add("quietMinutes", "int", 1, 60); add("autoPlates", "bool"); add("lowMana", "int", 0, 100)
+  for _, c in ipairs(ns.CLASSES) do add("skipClass." .. c, "bool") end
+  -- look and visibility (both windows)
+  add("listSize", "int", 1, 5)
+  add("panelGrow", "enum", words("down", "up")); add("panelFlip", "bool")
+  add("panelLoginShow", "bool"); add("panelWakeRange", "bool"); add("panelTargetShow", "bool")
+  for _, area in ipairs({ "panel", "thanks" }) do
+    add(area .. "NameColor", "enum", words("class", "white"))
+    add(area .. "Bg", "bool"); add(area .. "BgAlpha", "num", 0, 1); add(area .. "TextSize", "int", 8, 20)
+  end
+  -- fade
+  for _, path in ipairs({ ns.FADE_PATH.panel, ns.FADE_PATH.thanks }) do
+    add(path .. ".opacity", "num", 0, 1)
+    add(path .. ".mode", "enum", wordsOf(ns.PANEL_FADE_MODE_ORDER), nil, "fade")
+    add(path .. ".alpha", "num", 0, 0.9, "fade")
+    add(path .. ".mouseover", "bool", nil, nil, "fade")
+    add(path .. ".delay", "num", 0, 30, "fade")
+  end
+  -- Daylight UI's own look table
+  for _, area in ipairs({ "panel", "thanks" }) do
+    add(area .. "Look.global", "bool", nil, nil, "look")
+    add(area .. "Look.windowAlpha", "num", 0, 1, "look")
+    add(area .. "Look.borderPx", "int", 1, 16, "look")
+  end
+  local byKey = {}
+  for _, sp in ipairs(list) do byKey[sp.key] = sp end
+  return list, byKey
+end
+local function getSpecs()
+  if not specs then specs, specByKey = buildSpecs() end
+  return specs, specByKey
+end
+function ns.ShareSpecs() return getSpecs() end
+
+-- Can this setting be used here? (The look table and the fade engine are Daylight UI's.)
+local function available(sp)
+  if sp.need == "look" then return ns.HAS_LOOK == true end
+  if sp.need == "fade" then return ns.CanFade ~= nil and ns.CanFade() == true end
+  return true
+end
+
+-- decodeValue(spec, text): the value, or nil when the text isn't a good value for this setting.
+local function decodeValue(sp, v)
+  if type(v) ~= "string" or #v > 24 then return nil end
+  if sp.t == "bool" then
+    if v == "1" then return true elseif v == "0" then return false end
+    return nil
+  elseif sp.t == "enum" then
+    return sp.a[v] and v or nil
+  end
+  local pattern = sp.t == "int" and "^%-?%d+$" or "^%-?%d+%.?%d*$"
+  if not v:match(pattern) then return nil end
+  local n = tonumber(v)
+  if not n or n < sp.a or n > sp.b then return nil end
+  return n
+end
+
+-- encodeValue(spec, value): the text for a value, or nil when it isn't a good value.
+local function encodeValue(sp, v)
+  local text
+  if sp.t == "bool" then
+    if type(v) ~= "boolean" then return nil end
+    text = v and "1" or "0"
+  elseif sp.t == "enum" then
+    text = v
+  elseif type(v) == "number" then
+    if sp.t == "int" then
+      text = string.format("%d", math.floor(v + 0.5))
+    else
+      text = string.format("%.4f", v):gsub("0+$", ""):gsub("%.$", "")
+    end
+  end
+  if type(text) ~= "string" or decodeValue(sp, text) == nil then return nil end
+  return text
+end
+
+local function sameValue(a, b)
+  if type(a) == "number" and type(b) == "number" then return math.abs(a - b) < 1e-6 end
+  return a == b
+end
+
+-- ---------------------------------------------------------------------
 -- Building a string
 -- ---------------------------------------------------------------------
 local function field(s, max)
@@ -133,9 +243,13 @@ local function field(s, max)
 end
 
 -- ShareEncode(kind, sets): sets = { { name = , lines = { templates } } }. The string, or nil and why.
-function ns.ShareEncode(kind, sets)
+function ns.ShareEncode(kind, sets, extra)
   local rows = { "M1", "K\t" .. kind }
   local nlines = 0
+  if extra then
+    for _, p in ipairs(extra.settings or {}) do rows[#rows + 1] = "P\t" .. p[1] .. "\t" .. p[2] end
+    for _, t in ipairs(extra.ticks or {}) do rows[#rows + 1] = "T\t" .. (t.on and "1" or "0") .. "\t" .. field(t.name) end
+  end
   for _, s in ipairs(sets) do
     rows[#rows + 1] = "S\t" .. field(s.name) .. "\t" .. #s.lines
     for _, t in ipairs(s.lines) do
@@ -170,8 +284,23 @@ end
 --   kind "line": line number index of set setId.   kind "set": the whole set.   kind "all": your own sets.
 function ns.ShareExport(kind, setId, index)
   local sets = {}
-  local what
-  if kind == "all" then
+  local what, extra
+  if kind == "setup" then
+    for _, set in ipairs(ns.AllSets()) do
+      if not set.builtin and ns.ShareExportable(set) and #ns.SetLines(set) > 0 then sets[#sets + 1] = snapshot(set) end
+    end
+    extra = { settings = {}, ticks = {} }
+    for _, sp in ipairs((getSpecs())) do
+      if available(sp) then
+        local text = encodeValue(sp, ns.Get(sp.key))
+        if text then extra.settings[#extra.settings + 1] = { sp.key, text } end
+      end
+    end
+    for _, set in ipairs(ns.AllSets()) do
+      if not ns.IsVulgar(set) then extra.ticks[#extra.ticks + 1] = { on = ns.SetSelected(set) and true or false, name = set.name } end
+    end
+    what = "Your Merci setup"
+  elseif kind == "all" then
     for _, set in ipairs(ns.AllSets()) do
       if not set.builtin and ns.ShareExportable(set) and #ns.SetLines(set) > 0 then sets[#sets + 1] = snapshot(set) end
     end
@@ -195,11 +324,14 @@ function ns.ShareExport(kind, setId, index)
     end
     sets[1] = s
   end
-  local str, why = ns.ShareEncode(kind, sets)
+  local str, why = ns.ShareEncode(kind, sets, extra)
   if not str then return nil, why end
   local n = 0
   for _, s in ipairs(sets) do n = n + #s.lines end
-  return str, { what = what, sets = #sets, lines = n }
+  local ticked = 0
+  if extra then for _, t in ipairs(extra.ticks) do if t.on then ticked = ticked + 1 end end end
+  return str, { what = what, sets = #sets, lines = n, settings = extra and #extra.settings or 0,
+    ticks = extra and #extra.ticks or 0, ticked = ticked }
 end
 
 -- ---------------------------------------------------------------------
@@ -216,7 +348,9 @@ local function parsePayload(payload)
   local rows = split(payload, "\n")
   if rows[1] ~= "M1" then return nil, "that isn't a Merci export" end
   if payload:sub(-1) ~= "\n" then return nil, "the text is cut off (was all of it copied?)" end
-  local r = { sets = {}, dropped = 0, pipes = 0, long = 0, nlines = 0 }
+  local r = { sets = {}, dropped = 0, pipes = 0, long = 0, nlines = 0, settings = {}, ticks = {}, ignored = 0, invalid = 0, dupes = 0 }
+  local _, byKey = getSpecs()
+  local seenKey, rowsP, rowsT = {}, 0, 0
   local cur, ended, rawTotal = nil, false, 0
   local body = { rows[1] }
   for i = 2, #rows do
@@ -227,7 +361,7 @@ local function parsePayload(payload)
       local f = split(row, "\t")
       local kind = f[1]
       if kind == "K" then
-        if f[2] ~= "line" and f[2] ~= "set" and f[2] ~= "all" or #f ~= 2 then return nil, "the text is damaged" end
+        if f[2] ~= "line" and f[2] ~= "set" and f[2] ~= "all" and f[2] ~= "setup" or #f ~= 2 then return nil, "the text is damaged" end
         r.kind = f[2]
       elseif kind == "S" then
         if #f ~= 3 or not tonumber(f[3]) then return nil, "the text is damaged" end
@@ -254,6 +388,27 @@ local function parsePayload(payload)
         else
           r.dropped = r.dropped + 1
         end
+      elseif kind == "P" then
+        -- a setting: only keys on the whitelist, only good values; anything else is ignored and counted
+        if r.kind ~= "setup" or #f ~= 3 then return nil, "the text is damaged" end
+        rowsP = rowsP + 1
+        if rowsP > 300 then return nil, "it holds more settings than any real one" end
+        local sp = #f[2] <= 64 and byKey[f[2]] or nil
+        if not sp then
+          r.ignored = r.ignored + 1
+        elseif seenKey[sp.key] then
+          r.dupes = r.dupes + 1
+        else
+          seenKey[sp.key] = true
+          local v = decodeValue(sp, f[3])
+          if v == nil then r.invalid = r.invalid + 1
+          else r.settings[#r.settings + 1] = { key = sp.key, value = v, spec = sp } end
+        end
+      elseif kind == "T" then
+        if r.kind ~= "setup" or #f ~= 3 or (f[2] ~= "0" and f[2] ~= "1") then return nil, "the text is damaged" end
+        rowsT = rowsT + 1
+        if rowsT > 60 then return nil, "it holds more ticks than any real one" end
+        r.ticks[#r.ticks + 1] = { on = f[2] == "1", name = cleanName(f[3]) }
       elseif kind == "E" then
         if #f ~= 4 then return nil, "the text is damaged" end
         local want = table.concat(body, "\n") .. "\n"
@@ -271,12 +426,16 @@ local function parsePayload(payload)
     if s.declared ~= s.raw then return nil, "the text is damaged (the counts don't match)" end
   end
   if not r.kind then return nil, "the text is damaged" end
-  if r.nlines == 0 then return nil, "it has no usable lines" end
+  if r.nlines == 0 and #r.settings == 0 and #r.ticks == 0 then
+    return nil, r.kind == "setup" and "it has nothing usable" or "it has no usable lines"
+  end
   -- empty sets are left out
   local keep = {}
   for _, s in ipairs(r.sets) do if #s.lines > 0 then keep[#keep + 1] = s end end
   r.sets = keep
   r.nsets = #keep
+  r.hasLines = #keep > 0
+  r.hasSettings = #r.settings > 0 or #r.ticks > 0
   return r
 end
 
@@ -339,6 +498,7 @@ local function addNew(rec, sum)
   sum.newLines = sum.newLines + #ns.SetLines(set)
   if name ~= rec.name then sum.renamed[#sum.renamed + 1] = { rec.name, name } end
   sum.ids[#sum.ids + 1] = id
+  sum.map[rec.name:lower()] = id
 end
 
 local function mergeInto(rec, sum)
@@ -346,6 +506,7 @@ local function mergeInto(rec, sum)
   -- The locked set and Vulgar never take lines: those come in as a new set of their own.
   if target and (target.locked or ns.IsVulgar(target)) then target = nil end
   if not target then return addNew(rec, sum) end
+  sum.map[rec.name:lower()] = target.id
   local list = ns.SetLines(target)
   local seen = {}
   for _, t in ipairs(list) do seen[lineKey(t)] = true end
@@ -360,45 +521,140 @@ local function mergeInto(rec, sum)
   if added > 0 then sum.mergedSets = sum.mergedSets + 1; sum.mergedLines = sum.mergedLines + added end
 end
 
--- ShareApply(parsed, mode): mode "add" (new sets) or "merge" (into sets with the same name).
--- Returns a summary table; sum.message is the sentence to show.
-function ns.ShareApply(parsed, mode)
-  local sum = { mode = mode, ok = false, newSets = 0, newLines = 0, mergedSets = 0, mergedLines = 0,
-    dups = 0, full = 0, noRoom = 0, renamed = {}, ids = {} }
-  if type(parsed) ~= "table" or type(parsed.sets) ~= "table" then sum.message = "nothing to import"; return sum end
-  for _, rec in ipairs(parsed.sets) do
-    if mode == "merge" then mergeInto(rec, sum) else addNew(rec, sum) end
+-- Ticks: where a shared tick lands. Returns the set, or nil and why. A tick can never reach Vulgar.
+-- map: set name (lower case) -> id of the set this import just made or merged into.
+local function tickTarget(t, map)
+  local low = t.name:lower()
+  local vulgar = ns.GetSet(ns.VULGAR_ID)
+  if vulgar and low == vulgar.name:lower() then return nil, "Vulgar is never ticked by an import" end
+  local set = map and map[low] and ns.GetSet(map[low]) or findSetByName(t.name)
+  if not set then return nil, "no set named " .. t.name end
+  if ns.IsVulgar(set) then return nil, "Vulgar is never ticked by an import" end
+  return set
+end
+
+-- ShareSettingsPlan(parsed, withLines): what the settings part would do here (for the preview).
+--   settings = how many can be used here, unavailable = how many need Daylight UI,
+--   ticks = how many ticks have a set to land on, lost = the ticks that don't.
+function ns.ShareSettingsPlan(parsed, withLines)
+  local plan = { settings = 0, unavailable = 0, ticks = 0, lost = {} }
+  for _, s in ipairs(parsed.settings or {}) do
+    if available(s.spec) then plan.settings = plan.settings + 1 else plan.unavailable = plan.unavailable + 1 end
   end
-  local parts = {}
+  local incoming = {}
+  if withLines then for _, rec in ipairs(parsed.sets) do incoming[rec.name:lower()] = "incoming" end end
+  for _, t in ipairs(parsed.ticks or {}) do
+    local ok, why
+    if incoming[t.name:lower()] then
+      local vulgar = ns.GetSet(ns.VULGAR_ID)
+      ok = not (vulgar and t.name:lower() == vulgar.name:lower())
+      why = "Vulgar is never ticked by an import"
+    else
+      local set
+      set, why = tickTarget(t, nil)
+      ok = set ~= nil
+    end
+    if ok then plan.ticks = plan.ticks + 1 else plan.lost[#plan.lost + 1] = t.name end
+  end
+  return plan
+end
+
+local function applySettings(parsed, sum)
+  for _, s in ipairs(parsed.settings or {}) do
+    if available(s.spec) then
+      local cur = ns.Get(s.key)
+      if not sameValue(cur, s.value) then sum.settingsChanged = sum.settingsChanged + 1 end
+      ns.Set(s.key, s.value)
+      sum.settingsApplied = sum.settingsApplied + 1
+    else
+      sum.settingsUnavailable = sum.settingsUnavailable + 1
+    end
+  end
+  local d = ns.db()
+  for _, t in ipairs(parsed.ticks or {}) do
+    local set, why = tickTarget(t, sum.map)
+    if set then
+      if ns.SetSelected(set) ~= t.on then sum.ticksChanged = sum.ticksChanged + 1 end
+      d.setsOn[set.id] = t.on
+      sum.ticksSet = sum.ticksSet + 1
+    else
+      sum.ticksLost[#sum.ticksLost + 1] = { t.name, why }
+    end
+  end
+end
+
+-- ShareApply(parsed, mode, parts): mode "add" (new sets) or "merge" (into sets with the same name),
+-- for the lines part. parts = "lines" (default), "settings" or "all".
+-- Returns a summary table; sum.message is the sentence to show.
+function ns.ShareApply(parsed, mode, parts)
+  parts = parts or "lines"
+  local doLines = parts == "lines" or parts == "all"
+  local doSettings = parts == "settings" or parts == "all"
+  local sum = { mode = mode, parts = parts, ok = false, newSets = 0, newLines = 0, mergedSets = 0, mergedLines = 0,
+    dups = 0, full = 0, noRoom = 0, renamed = {}, ids = {}, map = {},
+    settingsApplied = 0, settingsChanged = 0, settingsUnavailable = 0, ticksSet = 0, ticksChanged = 0, ticksLost = {} }
+  if type(parsed) ~= "table" or type(parsed.sets) ~= "table" then sum.message = "nothing to import"; return sum end
+  if doLines then
+    for _, rec in ipairs(parsed.sets) do
+      if mode == "merge" then mergeInto(rec, sum) else addNew(rec, sum) end
+    end
+  end
+  if doSettings then applySettings(parsed, sum) end
+
+  local parts_ = {}
   if sum.newSets > 0 then
-    parts[#parts + 1] = "Added " .. plural(sum.newSets, "set", "sets") .. " (" .. plural(sum.newLines, "line", "lines") .. ")"
+    parts_[#parts_ + 1] = "Added " .. plural(sum.newSets, "set", "sets") .. " (" .. plural(sum.newLines, "line", "lines") .. ")"
   end
   if sum.mergedLines > 0 then
-    parts[#parts + 1] = "Merged " .. plural(sum.mergedLines, "line", "lines") .. " into " .. plural(sum.mergedSets, "set", "sets")
+    parts_[#parts_ + 1] = "Merged " .. plural(sum.mergedLines, "line", "lines") .. " into " .. plural(sum.mergedSets, "set", "sets")
   end
-  if sum.dups > 0 then parts[#parts + 1] = "skipped " .. plural(sum.dups, "duplicate", "duplicates") end
-  if sum.full > 0 then parts[#parts + 1] = "left out " .. plural(sum.full, "line", "lines") .. " that didn't fit (" .. ns.MAX_TEMPLATES .. " per set)" end
-  if sum.noRoom > 0 then parts[#parts + 1] = "left out " .. plural(sum.noRoom, "set", "sets") .. " (the most is " .. ns.MAX_SETS .. " sets of your own)" end
-  local added = sum.newSets + sum.mergedLines
-  if added > 0 then
+  if sum.dups > 0 then parts_[#parts_ + 1] = "skipped " .. plural(sum.dups, "duplicate", "duplicates") end
+  if sum.full > 0 then parts_[#parts_ + 1] = "left out " .. plural(sum.full, "line", "lines") .. " that didn't fit (" .. ns.MAX_TEMPLATES .. " per set)" end
+  if sum.noRoom > 0 then parts_[#parts_ + 1] = "left out " .. plural(sum.noRoom, "set", "sets") .. " (the most is " .. ns.MAX_SETS .. " sets of your own)" end
+  local linesAdded = sum.newSets + sum.mergedLines
+  local settingsDone = sum.settingsApplied > 0 or sum.ticksSet > 0
+  local msg = ""
+  if linesAdded > 0 or settingsDone then
     sum.ok = true
-    local msg = table.concat(parts, ", ") .. "."
+    msg = table.concat(parts_, ", ")
+    if msg ~= "" then msg = msg .. "." end
+    if settingsDone then
+      local bits = {}
+      if sum.settingsApplied > 0 then
+        bits[#bits + 1] = plural(sum.settingsApplied, "setting", "settings") .. " (" .. sum.settingsChanged .. " changed)"
+      end
+      if sum.ticksSet > 0 then bits[#bits + 1] = "ticks on " .. plural(sum.ticksSet, "set", "sets") end
+      msg = msg .. (msg ~= "" and " " or "") .. "Applied " .. table.concat(bits, " and ") .. "."
+    end
     for i, r in ipairs(sum.renamed) do
       if i > 2 then break end
       msg = msg .. " \"" .. r[1] .. "\" is now \"" .. r[2] .. "\"."
     end
-    if sum.newSets > 0 then msg = msg .. " New sets start unticked: tick the ones you want in the thanks options." end
+    if sum.newSets > 0 and sum.ticksSet == 0 then msg = msg .. " New sets start unticked: tick the ones you want in the thanks options." end
     if ns.Get and ns.Get("chaos") == true and sum.newSets > 0 then
       msg = msg .. " Chaos is on, so their lines can come up anyway."
     end
-    sum.message = msg
-  elseif sum.dups > 0 and sum.noRoom == 0 then
+  elseif (sum.dups > 0 and sum.noRoom == 0) or (doSettings and not doLines and #(parsed.settings or {}) + #(parsed.ticks or {}) > 0) then
     sum.ok = true
-    sum.message = "Nothing new: every line is already there."
+    msg = doSettings and not doLines and "Nothing to change: no setting here could be used." or "Nothing new: every line is already there."
+  elseif not doLines and not doSettings then
+    msg = "Can't import: nothing chosen."
   else
-    sum.message = "Can't import: " .. (sum.noRoom > 0 and ("you already have the most sets of your own (" .. ns.MAX_SETS .. "); delete one first.") or "nothing fitted.")
+    msg = "Can't import: " .. (sum.noRoom > 0 and ("you already have the most sets of your own (" .. ns.MAX_SETS .. "); delete one first.") or "nothing fitted.")
   end
-  if ns.Log then ns.Log("Import (" .. tostring(mode) .. "): " .. sum.message) end
+  if sum.settingsUnavailable > 0 then
+    msg = msg .. " " .. plural(sum.settingsUnavailable, "setting needs", "settings need") .. " Daylight UI and " .. (sum.settingsUnavailable == 1 and "was" or "were") .. " skipped."
+  end
+  if #sum.ticksLost > 0 then
+    local names = {}
+    for i, l in ipairs(sum.ticksLost) do
+      if i > 3 then names[#names + 1] = "..."; break end
+      names[#names + 1] = l[1]
+    end
+    msg = msg .. " Skipped " .. plural(#sum.ticksLost, "tick", "ticks") .. " (" .. table.concat(names, ", ") .. "): no such set here, or Vulgar, which an import never ticks."
+  end
+  sum.message = msg
+  if ns.Log then ns.Log("Import (" .. tostring(mode) .. ", " .. parts .. "): " .. sum.message) end
   return sum
 end
 
@@ -476,6 +732,18 @@ local function build()
   f.chipMerge = makeChip(f.chips, "Merge into existing sets")
   f.chipMerge:SetPoint("LEFT", f.chipAdd, "RIGHT", 8, 0)
   f.chipAdd.FitWidth(); f.chipMerge.FitWidth()
+  -- what to take from a setup string: its lines and sets, its settings, or both
+  f.partChips = CreateFrame("Frame", nil, f)
+  f.partChips:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", EDGE, 46)
+  f.partChips:SetPoint("RIGHT", f, "RIGHT", -EDGE, 0)
+  f.partChips:SetHeight(22)
+  f.chipLines = makeChip(f.partChips, "Lines and sets only")
+  f.chipLines:SetPoint("LEFT", f.partChips, "LEFT", 0, 0)
+  f.chipSettings = makeChip(f.partChips, "Merci settings only")
+  f.chipSettings:SetPoint("LEFT", f.chipLines, "RIGHT", 8, 0)
+  f.chipAll = makeChip(f.partChips, "Everything")
+  f.chipAll:SetPoint("LEFT", f.chipSettings, "RIGHT", 8, 0)
+  f.chipLines.FitWidth(); f.chipSettings.FitWidth(); f.chipAll.FitWidth()
   f.status = ns.Text(f, "small", "LEFT")
   f.status:SetPoint("RIGHT", f, "RIGHT", -EDGE, 0)
   f.status:SetWordWrap(true); f.status:SetJustifyV("TOP"); f.status:SetHeight(44)
@@ -527,23 +795,35 @@ local function lock(text, select)
   end)
 end
 
--- Lay the window out for an export (no chips, no Import) or an import.
-local function place(importing)
-  local lift = importing and 30 or 0
+-- Lay the window out for an export (no chips, no Import) or an import. A string with settings
+-- in it gets a second row of chips (what to take) and a taller window.
+local function place(importing, withSettings)
+  withSettings = importing and withSettings
+  local lift = importing and (withSettings and 60 or 30) or 0
+  win:SetHeight(BOX_H + (withSettings and 50 or 0))
+  win.status:SetHeight(withSettings and 64 or 44)
   win.status:ClearAllPoints()
   win.status:SetPoint("BOTTOMLEFT", win, "BOTTOMLEFT", EDGE, 46 + lift)
   win.status:SetPoint("RIGHT", win, "RIGHT", -EDGE, 0)
+  win.partChips:ClearAllPoints()
+  win.partChips:SetPoint("BOTTOMLEFT", win, "BOTTOMLEFT", EDGE, 46)
+  win.partChips:SetPoint("RIGHT", win, "RIGHT", -EDGE, 0)
+  win.chips:ClearAllPoints()
+  win.chips:SetPoint("BOTTOMLEFT", win, "BOTTOMLEFT", EDGE, withSettings and 76 or 46)
+  win.chips:SetPoint("RIGHT", win, "RIGHT", -EDGE, 0)
   win.chips:SetShown(importing)
+  win.partChips:SetShown(withSettings)
+  win.withSettings = withSettings
   win.go:SetShown(importing)
 end
 
-local function show(title, hint, importing)
+local function show(title, hint, importing, withSettings)
   build()
   win.title:SetText(title)
   win.hint:SetText(hint)
   win.status:SetText("")
   win.importing = importing
-  place(importing)
+  place(importing, withSettings)
   win:Show()
   win:Raise()
   return win
@@ -556,10 +836,15 @@ function ns.ShareWindow() return win end
 function ns.ShareShowExport(kind, setId, index)
   local str, info = ns.ShareExport(kind, setId, index)
   if not str then return false, info end
-  local w = show("Export thanks lines", info.what .. ". Ctrl+C to copy, then share it.", false)
+  local w = show(kind == "setup" and "Export Merci setup" or "Export thanks lines",
+    info.what .. ". Ctrl+C to copy, then share it.", false)
   local text = ns.ShareWrap(str)
   w.edit:SetText(text)
-  w.status:SetText("Shares " .. pop(plural(info.sets, "set", "sets")) .. ", " .. pop(plural(info.lines, "line", "lines")) .. ".")
+  local said = "Shares " .. pop(plural(info.sets, "set", "sets")) .. ", " .. pop(plural(info.lines, "line", "lines"))
+  if kind == "setup" then
+    said = said .. ", " .. pop(plural(info.settings, "setting", "settings")) .. ", ticks on " .. pop(plural(info.ticked, "set", "sets"))
+  end
+  w.status:SetText(said .. ".")
   setColor(w.status, "TEXT")
   lock(text, true)
   w.edit:SetFocus()
@@ -568,41 +853,98 @@ function ns.ShareShowExport(kind, setId, index)
   return true
 end
 
-local function describe(p, mode)
-  local names = {}
-  for i, s in ipairs(p.sets) do
-    if i > 4 then names[#names + 1] = "..."; break end
-    names[#names + 1] = s.name .. " (" .. #s.lines .. ")"
+-- The preview sentence for what the string would do with the chosen parts.
+local function describe(p, mode, parts)
+  local doLines = parts == "lines" or parts == "all"
+  local doSettings = parts == "settings" or parts == "all"
+  local bits = {}
+  if doLines then
+    bits[#bits + 1] = pop(plural(p.nsets, "set", "sets"))
+    bits[#bits + 1] = pop(plural(p.nlines, "line", "lines"))
   end
-  local msg = "Takes " .. pop(plural(p.nsets, "set", "sets")) .. ", " .. pop(plural(p.nlines, "line", "lines")) .. ": "
-    .. table.concat(names, ", ") .. "."
-  if mode == "merge" then
-    msg = msg .. " Lines go into your sets of the same name (duplicates skipped); the rest become new sets."
-  else
-    msg = msg .. " New sets start unticked."
+  local plan = doSettings and ns.ShareSettingsPlan(p, doLines)
+  if plan then
+    bits[#bits + 1] = pop(plural(plan.settings, "setting", "settings"))
+    if plan.ticks > 0 then bits[#bits + 1] = "ticks on " .. pop(plural(plan.ticks, "set", "sets")) end
   end
-  if p.long > 0 then msg = msg .. " " .. plural(p.long, "line", "lines") .. " may be cut at 255 characters." end
-  if p.dropped > 0 then msg = msg .. " " .. plural(p.dropped, "unreadable line is", "unreadable lines are") .. " skipped." end
+  local msg = "Takes " .. table.concat(bits, ", ")
+  if doLines then
+    local names = {}
+    for i, s in ipairs(p.sets) do
+      if i > 4 then names[#names + 1] = "..."; break end
+      names[#names + 1] = s.name .. " (" .. #s.lines .. ")"
+    end
+    msg = msg .. ": " .. table.concat(names, ", ")
+  end
+  msg = msg .. "."
+  if doLines then
+    if mode == "merge" then
+      msg = msg .. " Lines go into your sets of the same name (duplicates skipped); the rest become new sets."
+    elseif doSettings and plan.ticks > 0 then
+      msg = msg .. " New sets are ticked as the setup has them."
+    else
+      msg = msg .. " New sets start unticked."
+    end
+    if p.long > 0 then msg = msg .. " " .. plural(p.long, "line", "lines") .. " may be cut at 255 characters." end
+    if p.dropped > 0 then msg = msg .. " " .. plural(p.dropped, "unreadable line is", "unreadable lines are") .. " skipped." end
+  end
+  if plan then
+    msg = msg .. " Settings apply at once (Show buff list at login from your next login); window positions and sizes stay yours."
+    if plan.unavailable > 0 then msg = msg .. " " .. plural(plan.unavailable, "setting needs", "settings need") .. " Daylight UI and will be skipped." end
+    if #plan.lost > 0 then msg = msg .. " " .. plural(#plan.lost, "tick has", "ticks have") .. " no set here (or is Vulgar) and will be skipped." end
+  end
+  if p.ignored > 0 or p.invalid > 0 then
+    msg = msg .. " " .. (p.ignored + p.invalid) .. " unknown or bad settings in the string are ignored."
+  end
   return msg
+end
+
+-- The three ways to take a setup, and whether this string can give each one.
+local function partsOk(p, parts)
+  if parts == "lines" then return p.hasLines end
+  if parts == "settings" then return p.hasSettings end
+  return p.hasLines and p.hasSettings
 end
 
 -- ShareShowImport(): open the paste window.
 function ns.ShareShowImport()
   local w = show("Import thanks lines",
-    "Paste a Merci export (Ctrl+V). Add it as new sets, or merge its lines into sets you already have. New sets start unticked.", true)
+    "Paste a Merci export (Ctrl+V). Add it as new sets, or merge its lines into sets you already have. New sets start unticked.", true, false)
   w.edit:SetText("")
-  w.mode, w.pending, w.ready = "add", nil, false
-  local function ready() w.ready = w.pending ~= nil; w.go:SetAlpha(w.ready and 1 or 0.4) end
+  w.mode, w.parts, w.pending, w.ready, w.shownText = "add", "lines", nil, false, nil
+  local function ready()
+    w.ready = w.pending ~= nil and partsOk(w.pending, w.parts)
+    w.go:SetAlpha(w.ready and 1 or 0.4)
+  end
   local function said()
-    if w.pending then w.status:SetText(describe(w.pending, w.mode)); setColor(w.status, "TEXT") end
+    if w.pending and partsOk(w.pending, w.parts) then
+      w.status:SetText(describe(w.pending, w.mode, w.parts)); setColor(w.status, "TEXT")
+    end
   end
-  local function pick(mode)
+  local function paint()
+    w.chipAdd.SetOn(w.mode == "add"); w.chipMerge.SetOn(w.mode == "merge")
+    w.chipLines.SetOn(w.parts == "lines"); w.chipSettings.SetOn(w.parts == "settings"); w.chipAll.SetOn(w.parts == "all")
+    local linesOn = w.parts ~= "settings"
+    w.chipAdd:SetAlpha(linesOn and 1 or 0.4); w.chipMerge:SetAlpha(linesOn and 1 or 0.4)
+    for parts, chip in pairs({ lines = w.chipLines, settings = w.chipSettings, all = w.chipAll }) do
+      chip:SetAlpha((not w.pending or partsOk(w.pending, parts)) and 1 or 0.4)
+    end
+  end
+  local function pickMode(mode)
+    if w.parts == "settings" then return end            -- no lines taken: nothing to add or merge
     w.mode = mode
-    w.chipAdd.SetOn(mode == "add"); w.chipMerge.SetOn(mode == "merge")
-    said()
+    paint(); said()
   end
-  w.chipAdd:SetScript("OnClick", function() pick("add") end)
-  w.chipMerge:SetScript("OnClick", function() pick("merge") end)
+  local function pickParts(parts)
+    if w.pending and not partsOk(w.pending, parts) then return end     -- dimmed: this string can't give it
+    w.parts = parts
+    paint(); said(); ready()
+  end
+  w.chipAdd:SetScript("OnClick", function() pickMode("add") end)
+  w.chipMerge:SetScript("OnClick", function() pickMode("merge") end)
+  w.chipLines:SetScript("OnClick", function() pickParts("lines") end)
+  w.chipSettings:SetScript("OnClick", function() pickParts("settings") end)
+  w.chipAll:SetScript("OnClick", function() pickParts("all") end)
   w.edit:SetScript("OnTextChanged", function(self, user)
     local now = self:GetText() or ""
     -- Pasted as one long line: shown in lines so it fits the box.
@@ -612,18 +954,28 @@ function ns.ShareShowImport()
     end
     local p, why = ns.ShareParse(now)
     if p then
+      -- a different string: lines and sets only when it has lines (the safest), else its settings;
+      -- the same string pasted again keeps your choice
+      if now ~= w.shownText then
+        w.parts = p.hasLines and "lines" or "settings"
+        w.shownText = now
+      end
       w.pending = p
-      said()
+      place(true, p.hasSettings)
+      paint(); said()
     else
-      w.pending = nil
+      w.pending, w.shownText = nil, nil
+      w.parts = "lines"
+      place(true, false)
+      paint()
       w.status:SetText(now == "" and "" or ("Can't import: " .. why .. "."))
       setColor(w.status, "WARN")
     end
     ready()
   end)
   w.go:SetScript("OnClick", function()
-    if not w.pending then return end
-    local sum = ns.ShareApply(w.pending, w.mode)
+    if not w.pending or not partsOk(w.pending, w.parts) then return end
+    local sum = ns.ShareApply(w.pending, w.mode, w.parts)
     if not sum.ok then
       w.status:SetText(sum.message); setColor(w.status, "WARN")
       return
@@ -632,7 +984,7 @@ function ns.ShareShowImport()
     ns.Print(sum.message)
     refresh()
   end)
-  pick("add")
+  paint()
   ready()
   w.edit:SetFocus()
   return w

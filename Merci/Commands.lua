@@ -9,7 +9,7 @@ local HELP = {
   "/merci log  - the session log (who buffed you, whom you buffed)",
   "/merci quiet [minutes]  - quiet for a while;  /merci wake  - end it",
   "/merci on | off  - switch Merci on or off",
-  "/merci export [set name]  - your thanks sets (or one set) as text to copy and share",
+  "/merci export [set name | setup]  - your thanks sets, one set, or your whole Merci setup (sets and settings) as text to copy and share",
   "/merci import  - paste a shared Merci export to add its thanks sets",
   "/merci debug  - extra details in the log, on/off",
   "/merci thanks  - show the thanks prompt again (if any are waiting)",
@@ -81,9 +81,10 @@ local function run(rest)
   elseif word == "thanks" then if ns.ShowPrompt then ns.ShowPrompt() end
   elseif word == "why" then ns.WhyReport()
   elseif word == "export" then
-    local set = arg ~= "" and ns.ShareFindSet(arg) or nil
-    if arg ~= "" and not set then return ns.Print("Can't export: no set named \"" .. arg .. "\".") end
-    local ok, why = ns.ShareShowExport(set and "set" or "all", set and set.id)
+    local setup = arg == "setup"
+    local set = (arg ~= "" and not setup) and ns.ShareFindSet(arg) or nil
+    if arg ~= "" and not setup and not set then return ns.Print("Can't export: no set named \"" .. arg .. "\".") end
+    local ok, why = ns.ShareShowExport(setup and "setup" or set and "set" or "all", set and set.id)
     if not ok then ns.Print("Can't export: " .. tostring(why) .. ".") end
   elseif word == "import" then ns.ShareShowImport()
   else for _, line in ipairs(HELP) do ns.Print(line) end end

@@ -220,6 +220,11 @@ function ns.BuildSetsEditor(parent)
     local ok, why = ns.ShareShowExport("all")
     if not ok then say("Can't export: " .. tostring(why) .. ".", true) end
   end)
+  ed.exportSetup = ns.Button(ed, "Export setup", 22); ed.exportSetup:SetWidth(110)
+  ed.exportSetup:SetScript("OnClick", function()
+    local ok, why = ns.ShareShowExport("setup")
+    if not ok then say("Can't export: " .. tostring(why) .. ".", true) end
+  end)
   ed.import = ns.Button(ed, "Import", 22); ed.import:SetWidth(80)
   ed.import:SetScript("OnClick", function() ns.ShareShowImport() end)
   ed.which = ns.Text(ed, "small", "LEFT")
@@ -509,7 +514,8 @@ function ns.BuildSetsEditor(parent)
     y = y + 28
     -- v0.6.7: Export all / Import, on their own row under New set
     ed.exportAll:ClearAllPoints(); ed.exportAll:SetPoint("TOPLEFT", ed, "TOPLEFT", 0, -y)
-    ed.import:ClearAllPoints(); ed.import:SetPoint("LEFT", ed.exportAll, "RIGHT", 6, 0)
+    ed.exportSetup:ClearAllPoints(); ed.exportSetup:SetPoint("LEFT", ed.exportAll, "RIGHT", 6, 0)
+    ed.import:ClearAllPoints(); ed.import:SetPoint("LEFT", ed.exportSetup, "RIGHT", 6, 0)
     y = y + 28
     ed.which:ClearAllPoints(); ed.which:SetPoint("TOPLEFT", ed, "TOPLEFT", 0, -y)
     ed.which:SetText(own and ("Rename and Delete act on: " .. cur.name) or "")
