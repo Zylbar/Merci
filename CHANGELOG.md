@@ -3,6 +3,7 @@
 ## 0.6.7 (unreleased)
 
 - **Thanks sets wording.** The first line of the thanks explanation in options now reads "Tick the sets you want the random lines to come from."
+- **Chaos label.** The Chaos checkbox now reads "Chaos (all sets, but Vulgar is enabled separately)".
 
 ## 0.6.6 (2026-12-13)
 
