@@ -146,7 +146,7 @@ ns.OPTIONS = { pages = {
           desc = "Thank the same person at most once in this many minutes. The time starts when a thanks is actually sent: one that times out or that you skip doesn't count.", disabled = notThanking },
       } },
       { label = "What to say (mood sets)", items = {
-        { type = "text", label = "Tick the sets thanks are drawn from. Each thanks picks one line at random from all the lines of the ticked sets (never the same line twice in a row). If nothing is ticked, or the ticked sets have no line that fits, no thanks is sent." },
+        { type = "text", label = "Tick the sets you want the random lines to come from. Each thanks picks one line at random from all the lines of the ticked sets (never the same line twice in a row). If nothing is ticked, or the ticked sets have no line that fits, no thanks is sent." },
         { type = "toggle", key = "chaos", label = "Chaos (all sets)",
           desc = "Draw from every set, ticked or not, except Feeling Vulgar. Feeling Vulgar is only used if you tick it yourself and confirm.", disabled = notThanking },
         { type = "text", label = "Up to 30 lines per set; each line up to 4 text lines of 200 characters, sent one after another (about 1.5 s apart) unless joined. For: Female / Male uses a line only for givers of that sex. Zylbar's Blessings is locked: switch it on or off, but it can't be changed." },

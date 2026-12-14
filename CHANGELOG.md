@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.7 (unreleased)
+
+- **Thanks sets wording.** The first line of the thanks explanation in options now reads "Tick the sets you want the random lines to come from."
+
 ## 0.6.6 (2026-12-13)
 
 - **Faded opacity defaults to 20%** (was 0%) for the buff window and the thanks window, so a window at rest in "Only when something changes" or "Fade until mouseover" stays faintly visible and easy to find. Anyone who has not set Faded opacity gets 20%. With Daylight UI, only values that differ from the default are saved, so a Faded opacity left at the old 0% was never saved and now becomes 20%, and a 0% you chose on purpose cannot be told apart from that and becomes 20% too; set it back to 0% if you want it invisible when faded. Any other saved value is kept. Without Daylight UI, a 0% that was set by hand stays 0%.
