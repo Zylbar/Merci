@@ -575,6 +575,14 @@ local whySeen = {}
 -- v0.6.5: "own buff, not thanked: X" (debug only): each name at most once in 10 minutes (v0.6.6: once per session). Drink,
 -- Food and weapon effects flicker on and off and used to fill the log.
 local ownSeen = {}
+-- v0.6.7: a rogue's own crowd control (Sap and the like) can show up in the aura update with the
+-- player as its source, so it was logged as "own buff, not thanked: Sap". It is never a buff to
+-- thank for: ignored silently, whatever the source says.
+ns.SELF_ACTIONS = { ["sap"] = true, ["gouge"] = true, ["blind"] = true, ["cheap shot"] = true, ["kidney shot"] = true }
+local function isSelfAction(buff)
+  return type(buff) == "string" and ns.SELF_ACTIONS[buff:lower()] == true
+end
+
 local function ownNote(buff)
   -- v0.6.6: once per name per session (a reload starts again).
   if ownSeen[buff] then return end
@@ -707,6 +715,7 @@ local function processAura(raw)
   local dur = plainNum(aura.duration)
   local id = plainNum(aura.spellId)
   local buff = plainStr(aura.name) or (id and plainStr(try(C_Spell.GetSpellName, id))) or "a buff"
+  if isSelfAction(buff) then return end
   -- v0.6.4: world and rest effects (Resting, Well-Rested, Camp Benefits, Welcoming Campfire,
   -- Campfire Nearby...) are not a buff from anyone: never thanked, and logged only with Debug
   -- log on. Checked before the "own" test, because the game puts them on you as yours.
@@ -796,9 +805,9 @@ ns.On("UNIT_AURA", function(_, unit, info)
   local tbl = ns.plainTable(info)
   if tbl and plainBool(tbl.isFullUpdate) == true then
     -- A full refresh after login / zoning: old buffs, not new ones (the 5 s login quiet
-    -- covers this too). Logged only in debug so it doesn't fill the log.
+    -- covers this too). Not logged (v0.6.7): it used to fill the debug log.
     ns.AuraBaseline()
-    return ns.Debug("UNIT_AURA full update ignored")
+    return
   end
   if t < quietUntil then
     ns.AuraBaseline()
@@ -1322,7 +1331,15 @@ function ns.AlwaysAutoFromPrompt()
     return
   end
   ns.Set("thanksMode", "automatic")
-  ns.Print("thanks approval is off: later thanks are sent automatically. To get the approval box back, set 'Mode' to 'Approved (I click Send)' on the Thanks page in the options (/merci options).")
+  local back = " To get the approval box back, set 'Mode' to 'Approved (I click Send)' on the Thanks page in the options (/merci options)."
+  if ns.CHANNEL_NEEDS_CLICK[ns.Get("channel")] then
+    -- v0.6.7: Say and emote outdoors need one click per line, so "sent automatically" would mislead.
+    ns.Print("thanks approval is off: later whisper, guild and party thanks go out automatically, but your thanks channel is "
+      .. (ns.CHANNEL_LABEL[ns.Get("channel")] or ns.Get("channel"))
+      .. ", and Say and emote thanks still need a click for each line outdoors. Switch the thanks channel to Whisper to make them fully hands-free." .. back)
+  else
+    ns.Print("thanks approval is off: later thanks are sent automatically." .. back)
+  end
   ns.Log("Always send automatically: thanks mode set to automatic.")
 end
 
