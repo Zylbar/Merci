@@ -31,7 +31,11 @@ local function build()
   f:SetSize(520, 280)
   local p = ns.db().pos.log
   if p then f:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else f:SetPoint("CENTER", 0, 120) end
-  f:SetFrameStrata("DIALOG")
+  -- v0.6.7: above the options pages it is opened from. Daylight UI's options window is DIALOG
+  -- and comes to the front when clicked, and so is the fallback options window, so a log on
+  -- DIALOG opened behind them. FULLSCREEN_DIALOG is the strata the share window uses.
+  f:SetFrameStrata("FULLSCREEN_DIALOG")
+  f:SetToplevel(true)
   f:SetClampedToScreen(true)
   f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", f.StartMoving)
@@ -88,5 +92,5 @@ end
 
 function ns.ToggleLog()
   build()
-  if win:IsShown() then win:Hide() else win:Show(); ns.RefreshLog() end
+  if win:IsShown() then win:Hide() else win:Show(); win:Raise(); ns.RefreshLog() end
 end
