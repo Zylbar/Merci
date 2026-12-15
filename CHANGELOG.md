@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.7 (unreleased)
+## 0.6.7 (2026-12-15)
 
 - **The log opens in front of the options.** Clicking "Open the log" on the Merci options page (or typing `/merci log`) used to open the log window behind the options page, almost entirely hidden. The log window now sits on the FULLSCREEN_DIALOG layer, above Daylight UI's options window and the plain options page, and is raised when it opens. The import/export window was already on that layer.
 - **"Always send automatically" says what happens on Say and emote.** The message after clicking it on the approval box used to say later thanks are sent automatically, whatever the thanks channel. Say and emote thanks still need a click for each line outdoors, so when the thanks channel is Say or Emote the message now says that later whisper, guild and party thanks go out automatically, but Say and emote thanks still need a click for each line outdoors, and that switching the thanks channel to Whisper makes them fully hands-free. For Whisper, Guild and Party the message is unchanged.
