@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0 (2026-12-31)
+
+- First stable release. Same features as 0.6.7.
+
 ## 0.6.7 (2026-12-15)
 
 - **The log opens in front of the options.** Clicking "Open the log" on the Merci options page (or typing `/merci log`) used to open the log window behind the options page, almost entirely hidden. The log window now sits on the FULLSCREEN_DIALOG layer, above Daylight UI's options window and the plain options page, and is raised when it opens. The import/export window was already on that layer.

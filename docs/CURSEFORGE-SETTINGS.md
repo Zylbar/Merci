@@ -1,4 +1,4 @@
-# Merci: CurseForge project settings (release 0.5.0)
+# Merci: CurseForge project settings (release 1.0.0)
 
 For the author only. Not part of the public description page.
 
@@ -26,12 +26,12 @@ For the author only. Not part of the public description page.
 6. Chat showing a whisper thanks going out, or the log window (`/merci log`).
 
 **Files tab upload settings:**
-- **File to upload:** `Merci-v0.5.0.zip`
-- **Display name:** Merci 0.5.0 Beta
-- **Release type:** Beta
+- **File to upload:** `Merci-v1.0.0.zip`
+- **Display name:** Merci 1.0.0
+- **Release type:** Release
 - **Game version:** Forever 1.60.1 (not the TOC number 16001)
 - **Relations:** add Daylight UI as a **Required Dependency**
 
 **Changelog:**
 
-> First beta for the Daylight UI community. One-click buffing for nearby strangers, automatic or approved thanks with mood sets, Shift-click alternate buff, and the Feeling Vulgar set off unless you confirm it.
+> First stable release. One-click buffing for nearby strangers, automatic or approved thanks with mood sets, Shift-click alternate buff, and the Feeling Vulgar set off unless you confirm it.

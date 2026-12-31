@@ -4,7 +4,7 @@
 <tr>
 <td style="width:320px; min-width:320px; vertical-align:top;"><img src="https://media.forgecdn.net/attachments/description/1862675/description_cd7e9699-3c3e-4dde-a999-3dc9c7f45b73.png" style="width:300px; min-width:300px; height:auto;"></td>
 <td valign="top">
-<p><b>BETA.</b> Merci is first shared with the Daylight UI community. Expect rough edges, and please tell us what you find.</p>
+<p><b>Merci 1.0.0</b> is the first stable release. Feedback is always welcome, so please tell us what you find.</p>
 <h2>What it does</h2>
 <p>Sitting at a campfire outside a town, or hustling through the streets of your great capital city, your Merci panel quietly shows you friendly strangers nearby, missing a buff you could give. One click on their name buffs them; your targeting is unchanged. And when someone buffs <i>you</i>, Merci randomly selects a line, according to your mood, and whispers it, spreading a culture of mutual support in our realm. It is a small Daylight UI plugin for World of Warcraft: Forever, made especially for casual roleplay.</p>
 </td>
@@ -156,9 +156,9 @@ No. Merci is a Daylight UI plugin and needs Daylight UI installed.
 **Does Merci cast by itself?**
 No. Buffing always needs your click.
 
-## Beta notes
+## Feedback
 
-This is a beta for the Daylight UI community. Please report bugs in the **CurseForge comments** or **issues** [Discord: DISCORD_LINK_PLACEHOLDER].
+Feedback is always welcome. Please report bugs in the **CurseForge comments** or **issues** [Discord: DISCORD_LINK_PLACEHOLDER].
 
 Please include:
 
